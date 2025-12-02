@@ -1,0 +1,9 @@
+# Distribution / packaging
+dist/
+*.egg-info/
+
+# pytest
+.pytest_cache/
+
+# python
+__pycache__/
