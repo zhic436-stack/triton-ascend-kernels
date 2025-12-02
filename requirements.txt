@@ -1,0 +1,9 @@
+# Core dependencies for Triton Ascend Kernels
+
+# PyTorch 2.6
+torch==2.6.0
+torch_npu==2.6.0.post3
+
+# Triton Ascend
+triton-ascend==3.2.0rc4
+
