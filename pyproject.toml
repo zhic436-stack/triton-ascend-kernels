@@ -1,29 +1,30 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=80", "setuptools-scm[simple]>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "triton-ascend-kernels"
-version = "0.1.0"
+dynamic = ["version"]
 description = "High performance triton kernel implementations for Ascend platforms"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [
-{name = "Ascend", email = ""},
+  {name = "Ascend"},
 ]
 keywords = ["triton", "ascend", "kernels", "npu"]
 classifiers = [
-"Intended Audience :: Developers",
-"License :: OSI Approved :: MIT License",
-"Programming Language :: Python :: 3",
-"Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Development Status :: 1 - Planning",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-
 dependencies = [
-    "torch==2.6.0",
-    "torch_npu==2.6.0.post3",
-    "triton-ascend==3.2.0rc4",
+  "triton-ascend==3.2.0rc4",
+  "torch==2.6.0", # to be deleted
+  "torch_npu==2.6.0post3", # to be deleted
+  "pybind11", # to be deleted
 ]
 
 [project.optional-dependencies]
@@ -31,64 +32,47 @@ dev = [
     "pytest>=7.0.0",
     "pytest-xdist>=3.0.0",
     "black>=22.0.0",
-    "build>=0.10.0",
+    "build>=1.2.1",
 ]
-
-docs = [
-    "sphinx>=5.0.0",
-    "sphinx_rtd_theme>=1.0.0",
-    "myst_parser>=0.18.0",
-]
-
-all = ["triton-ascend-kernels[dev,docs]"]
 
 [project.urls]
 Homepage = "https://gitcode.com/Ascend/triton-ascend-kernels"
-Documentation = ""
+# Documentation = ""
 Repository = "https://gitcode.com/Ascend/triton-ascend-kernels"
 Issues = "https://gitcode.com/Ascend/triton-ascend-kernels/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["triton_ascend_kernels*"]
-
 # pytest configuration
 [tool.pytest.ini_options]
 minversion = "7.0"
-testpaths = ["tests benchmarks"]
-pythonpath = ["src]
-python_files = ["test_*.py", "*_test.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "-v",
-    "--strict-markers",
-    "--strict-config",
-]
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "benchmark: marks tests as benchmarks (deselect with '-m "not benchmark"')",
+testpaths = ["tests", "benchmark"]
+pythonpath = ["src"]
+python_files = ["test_*.py", "benchmark_*.py"]
+addopts = ["-sv"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::pytest.PytestUnknownMarkWarning",
 ]
 
-# black configuration
-[tool.black]
-line-length = 120
-target-version = ['py310', 'py311']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-  # directories
-  \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | build
-  | dist
-)/
-'''
-
+# # black configuration
+# [tool.black]
+# line-length = 120
+# target-version = ['py310', 'py311']
+# include = '\.pyi?$'
+# extend-exclude = '''
+# /(
+#   # directories
+#   \.eggs
+#   | \.git
+#   | \.hg
+#   | \.mypy_cache
+#   | \.tox
+#   | \.venv
+#   | build
+#   | dist
+# )/
+# '''
+# 
+# 
