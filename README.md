@@ -74,4 +74,3 @@ pip install -e .
 ## 🤝建议与交流
 
 欢迎大家为社区贡献。如有任何疑问或建议，请在Gitcode提交[issue](https://gitcode.com/Ascend/triton-ascend-kernels/issues)，我们将及时审视并解决。感谢您的支持。
-

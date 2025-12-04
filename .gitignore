@@ -7,3 +7,5 @@ dist/
 
 # python
 __pycache__/
+.python-version
+.venv
