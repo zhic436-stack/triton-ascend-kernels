@@ -26,9 +26,10 @@ import triton.runtime.driver as driver
 # get aicore number
 def get_npu_aicore_num():
     device = torch.npu.current_device()
-    return driver.active.utils.get_device_properties(device)['num_aicore']
+    return driver.active.utils.get_device_properties(device)["num_aicore"]
+
 
 # get vectorcore number
 def get_npu_vectorcore_num():
     device = torch.npu.current_device()
-    return driver.active.utils.get_device_properties(device)['num_vectorcore']
+    return driver.active.utils.get_device_properties(device)["num_vectorcore"]
