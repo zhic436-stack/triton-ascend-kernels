@@ -22,8 +22,7 @@ triton-ascend-kernels/
 ├── LICENSE                        # 许可证
 ├── README.md                      # 文档入口
 ├── SECURITY.md                    # 安全声明
-├── pyproject.toml                 # python包配置文件
-└── requirements.txt               # whl包依赖清单
+└── pyproject.toml                 # python包配置文件
 ```
 
 ## 💡版本说明
@@ -33,9 +32,6 @@ triton-ascend-kernels/
 ## ⚙️环境部署
 
 ```bash
-# Install minimal dependencies
-pip install -r requirements.txt
-
 # Install from source
 git clone https://gitcode.com/Ascend/triton-ascend-kernels.git
 cd triton-ascend-kernels
