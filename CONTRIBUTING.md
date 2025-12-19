@@ -34,9 +34,9 @@ pytest tests/gemm/test_matmmul.py
 ```
 
 ### 性能要求
-benchmark 对应用例所有 shape 要求通过， 算子代码要求修改为昇腾亲和适配后的代码且性能要求达标再上库，性能要求按照torch标杆分两种：
-- 如果标杆性能属于小算子拼接， triton对应算子性能必须为标杆的 `1.0X` 以上
-- 如果标杆性能属于融合算子，triton对应算子性能必须为 `0.7X NV` 以上
+benchmark 对应用例所有 shape 要求通过， 算子代码要求修改为昇腾亲和适配后的代码且性能要求达标再上库，以下性能标准二选一：
+- 有对标的AscendC算子实现的：纯cube/纯vector：0.9x AscendC，CV类：0.7x AscendC
+- 无对标的AscendC算子实现的：优于小算子拼接实现
 
 ## PR提交
 ### pre-commit
