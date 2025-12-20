@@ -38,6 +38,24 @@ benchmark 对应用例所有 shape 要求通过， 算子代码要求修改为�
 - 有对标的AscendC算子实现的：纯cube/纯vector：0.9x AscendC，CV类：0.7x AscendC
 - 无对标的AscendC算子实现的：优于小算子拼接实现
 
+在提交benchmark用例时需要遵循以下步骤(以matmul为例)：
+- 在benchmark文件夹内相应算子类别目录下创建性能测试脚本，脚本名以`benchmark_`开头，如`benchmark_matmul.py`，测试函数名以`test_benchmark_`开头，如`test_benchmark_matmul()`
+- 在`benchmark_matmul.py`内导入依赖`from benchmark.utils import Benckmark, OpType`
+- 构造需要的input tensors后，创建Benchmark对象并以lambda表达式的方法传入torch_op和triton_op以及op_type
+  - 如：`benchmark = Benchmark(
+        triton_op=lambda: matmul(mat_a, mat_b), # mat_a, mat_b 为输入矩阵
+        torch_op=lambda: torch.matmul(mat_a, mat_b),
+        op_type=OpType.PURE_CUBE,
+    )`
+- 执行 `benchmark.run()`
+
+注：OpType对照上述性能标准：
+- OpType.PURE_CUBE为纯cube类算子
+- OpType.PURE_VECTOR为纯vector类算子
+- OpType.CV为cv融合类算子
+- OpType.OTHER为无对标AscendC算子实现的小算子拼接算子
+
+
 ## PR提交
 ### pre-commit
 提交代码前，使用 pre-commit 工具在执行`git commit`前自动运行一系列检查或格式化操作，以保证代码质量、一致性和规范性。
