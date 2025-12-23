@@ -1,3 +1,4 @@
+# Copyright(c) 2025 Huawei Technologies Co.; Ltd.
 import os
 import glob
 import torch_npu
@@ -29,6 +30,11 @@ class Benchmark:
         triton_op: Callable[[], Any],
         torch_op: Callable[[], Any],
         op_type: OpType,
+        wait: int = 1,
+        warmup: int = 6,
+        active: int = 10,
+        repeat: int = 1,
+        skip_first: int = 1,
     ):
         self.triton_op = triton_op
         self.torch_op = torch_op
@@ -38,17 +44,17 @@ class Benchmark:
         self.triton_perf_file_path = os.path.join(
             os.path.join(os.getcwd(), "perf_traces"), "Triton"
         )
-        self.repeat = 17  # 17: wait + warmup + active + skip_first
+        self.wait = wait
+        self.warmup = warmup
+        self.active = active
+        self.repeat = repeat
+        self.skip_first = skip_first
         self.op_type: OpType = op_type if op_type is not None else OpType.OTHER
 
     def run_npu_profiler(
         self,
         fn: Callable[[], Any],
         trace_file,
-        wait=1,
-        warmup=5,
-        active=10,
-        skip_first=1,
     ):
         experimental_config = torch_npu.profiler._ExperimentalConfig(
             export_type=[torch_npu.profiler.ExportType.Text],
@@ -69,16 +75,18 @@ class Benchmark:
             with_flops=False,
             with_modules=False,
             schedule=torch_npu.profiler.schedule(
-                wait=wait,
-                warmup=warmup,
-                active=active,
+                wait=self.wait,
+                warmup=self.warmup,
+                active=self.active,
                 repeat=self.repeat,
-                skip_first=skip_first,
+                skip_first=self.skip_first,
             ),
             on_trace_ready=torch_npu.profiler.tensorboard_trace_handler(trace_file),
             experimental_config=experimental_config,
         ) as prof:
-            for _ in range(self.repeat):
+            for _ in range(
+                self.repeat * (self.wait + self.warmup + self.active) + self.skip_first
+            ):
                 torch_npu.npu.synchronize()
                 fn()
                 torch_npu.npu.synchronize()
@@ -146,8 +154,8 @@ class Benchmark:
         triton_col = triton_data["Task Duration(us)"]
 
         # calculate speedup
-        torch_average = torch_col.sum() / self.repeat
-        triton_average = triton_col.sum() / self.repeat
+        torch_average = torch_col.sum() / self.active
+        triton_average = triton_col.sum() / self.active
         speedup = torch_average / triton_average
 
         # assert
