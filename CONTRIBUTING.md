@@ -9,8 +9,8 @@
 
 添加新 Kernel：
 - 添加新的Kernel实现到 `src/triton_ascend_kernels/`，依据Kernel属性分类存放。
-- 添加单元测试用例到 `tests/`目录下，依据Kernel属性分类存放， 注意，测试用例文件名需以`test_`开头。
-- 添加性能测试用例到 `benchmark/`目录下， 依据Kernel属性分类存放，注意，测试用例文件名需以`benchmark_`开头。
+- 添加单元测试用例到 `tests/`目录下，依据Kernel属性分类存放， 注意，测试用例文件名需以`test_`开头，测试函数名需以`test_accuracy_`开头。
+- 添加性能测试用例到 `benchmark/`目录下， 依据Kernel属性分类存放，注意，测试用例文件名需以`benchmark_`开头，测试函数名需以`test_benchmark_`开头。
 
 ## 编译构建
 
