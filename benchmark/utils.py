@@ -121,10 +121,14 @@ class Benchmark:
             "op_summary*.csv",
         )
 
+        import time
+
+        time.sleep(2)
+
         matches = glob.glob(pattern)
         if not matches:
             raise RuntimeError(
-                f"[Benchmark] No op_summary csv found under {candidates[0]}"
+                f"[Benchmark] No op_summary csv found under {candidates[-1]}"
             )
 
         return matches[0]
