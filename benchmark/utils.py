@@ -121,10 +121,6 @@ class Benchmark:
             "op_summary*.csv",
         )
 
-        import time
-
-        time.sleep(2)
-
         matches = glob.glob(pattern)
         if not matches:
             raise RuntimeError(
