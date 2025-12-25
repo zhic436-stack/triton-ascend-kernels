@@ -28,7 +28,7 @@ python3 -m build
 # 以可编辑模式安装triton-ascend-kernels包
 pip install -e .'[dev]'
 # 执行全量测试用例（涵盖tests目录和benchmark目录下的全部用例）
-pytest -n 16
+pytest -n 16 --dist loadgroup
 # 执行单个测试用例（以tests/gemm/test_matmul.py为例）
 pytest tests/gemm/test_matmmul.py
 ```
@@ -40,6 +40,7 @@ benchmark 对应用例所有 shape 要求通过， 算子代码要求修改为�
 
 在提交benchmark用例时需要遵循以下步骤(以matmul为例)：
 - 在benchmark文件夹内相应算子类别目录下创建性能测试脚本，脚本名以`benchmark_`开头，如`benchmark_matmul.py`，测试函数名以`test_benchmark_`开头，如`test_benchmark_matmul()`
+- 因msprof要求单卡上只能有一个算子性能采集程序，故对测试函数固定使用pytest标记`@pytest.mark.xdist_group("benchmark")`，使benchmark用例串行执行
 - 在`benchmark_matmul.py`内导入依赖`from benchmark.utils import Benckmark, OpType`
 - 构造需要的input tensors后，创建Benchmark对象并以lambda表达式的方法传入torch_op和triton_op以及op_type
   - 如：`benchmark = Benchmark(

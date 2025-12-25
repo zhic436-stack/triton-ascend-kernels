@@ -12,3 +12,6 @@ __pycache__/
 
 # benchmark
 perf_traces
+
+# CANN
+fusion_result.json
