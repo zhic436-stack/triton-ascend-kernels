@@ -10,6 +10,7 @@ MATMUL_SHAPES_MKN = [(2048, 7168, 16384)]
 
 @pytest.mark.parametrize("M, K, N", MATMUL_SHAPES_MKN)
 @pytest.mark.parametrize("dtype", [torch.bfloat16])
+@pytest.mark.xdist_group("benchmark")
 def test_benchmark_matmul(
     M,
     K,

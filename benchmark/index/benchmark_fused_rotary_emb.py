@@ -73,6 +73,7 @@ class DummyLinearScalingRotaryEmbedding(DummyRotaryEmbedding):
 @pytest.mark.parametrize("head_dim", [64])
 @pytest.mark.parametrize("q_num_heads, k_num_heads", [(4, 2)])
 @pytest.mark.parametrize("seq_len", [100, 500, 1000])
+@pytest.mark.xdist_group("benchmark")
 def test_benchmark_fused_rotary_emb(
     dtype: torch.dtype,
     batch_size: int,

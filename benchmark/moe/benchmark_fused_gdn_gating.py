@@ -24,6 +24,7 @@ def _fused_gdn_gating_reference_impl(
 @pytest.mark.parametrize("tp_size", [1])
 @pytest.mark.parametrize("num_v_heads", [8, 128])
 @pytest.mark.parametrize("batch", [1, 64 * 4096])
+@pytest.mark.xdist_group("benchmark")
 def test_benchmark_fused_gdn_gating(batch, num_v_heads, tp_size):
     device = "npu"
     A_log = torch.randn(num_v_heads // tp_size, dtype=torch.float32, device=device)

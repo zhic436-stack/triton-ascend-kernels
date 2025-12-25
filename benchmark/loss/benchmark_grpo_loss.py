@@ -86,6 +86,7 @@ GRPO_CONFIG = {
 
 @pytest.mark.parametrize("T, V", GRPO_SHAPES_TV)
 @pytest.mark.parametrize("kl_type", GRPO_KL_TYPES)
+@pytest.mark.xdist_group("benchmark")
 def test_benchmark_grpo_loss(
     T,
     V,
