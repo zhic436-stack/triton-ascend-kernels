@@ -110,7 +110,8 @@ class Benchmark:
             )
 
         # sort by timestamp
-        candidates.sort()
+        candidates.sort(key=lambda x: x.split("_")[-3])
+        print(f"[Benchmark] Current Dir:{candidates[-1]}")
 
         pattern = os.path.join(
             candidates[
