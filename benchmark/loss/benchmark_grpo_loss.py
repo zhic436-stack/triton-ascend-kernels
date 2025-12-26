@@ -102,8 +102,8 @@ def test_benchmark_grpo_loss(
     log_probs1 = torch.randn((T, V), dtype=dtype, device=device, requires_grad=True)
     log_probs2 = torch.randn((T, V), dtype=dtype, device=device, requires_grad=True)
 
-    benchmark = Benchmark(
-        triton_op=lambda: triton_grpo_loss(
+    def triton_op():
+        return triton_grpo_loss(
             log_probs=log_probs,
             log_probs1=log_probs1,
             log_probs2=log_probs2,
@@ -113,8 +113,10 @@ def test_benchmark_grpo_loss(
             loss_factor=GRPO_CONFIG["loss_factor"],
             clip=GRPO_CONFIG["clip"],
             BLOCK_SIZE_T=GRPO_CONFIG["block_size_t"],
-        ),
-        torch_op=lambda: torch_grpo_loss(
+        )
+
+    def torch_op():
+        return torch_grpo_loss(
             _logprobs=log_probs,
             _old_logprobs=log_probs1,
             _advantages=advantages,
@@ -123,7 +125,11 @@ def test_benchmark_grpo_loss(
             kl_coef=GRPO_CONFIG["kl_coef"],
             _loss_factor=GRPO_CONFIG["loss_factor"],
             clip=GRPO_CONFIG["clip"],
-        ),
+        )
+
+    benchmark = Benchmark(
+        triton_op=triton_op,
+        torch_op=torch_op,
         op_type=OpType.PURE_CUBE,
     )
     benchmark.run()
