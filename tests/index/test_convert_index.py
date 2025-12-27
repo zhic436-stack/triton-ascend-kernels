@@ -23,6 +23,8 @@ def _triton_convert_reference_impl(
         num_tokens, num_topk_tokens, dtype=torch.int32, device=req_ids.device
     )
 
+    block_size = torch.tensor([block_size], dtype=torch.int32, device=req_ids.device)
+
     for token_id in range(num_tokens):
         req_id = req_ids[token_id].item()
 
