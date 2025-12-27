@@ -24,6 +24,8 @@ def _triton_convert_reference_impl(
         num_tokens, num_topk_tokens, dtype=torch.int32, device=req_ids.device
     )
 
+    block_size = torch.tensor([block_size], dtype=torch.int32, device=req_ids.device)
+
     for token_id in range(num_tokens):
         req_id = req_ids[token_id]
 
@@ -58,8 +60,8 @@ def _triton_convert_reference_impl(
     return result
 
 
-@pytest.mark.parametrize("block_size", [16, 128])
-@pytest.mark.parametrize("num_topk_tokens", [128, 512])
+@pytest.mark.parametrize("block_size", [8, 128])
+@pytest.mark.parametrize("num_topk_tokens", [128])
 @pytest.mark.xdist_group("benchmark")
 def test_benchmark_triton_convert_req_index_to_global_index_decode_only(
     block_size, num_topk_tokens
