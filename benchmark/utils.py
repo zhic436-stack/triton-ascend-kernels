@@ -128,7 +128,7 @@ class Benchmark:
                 f"[Benchmark] No op_summary csv found under {candidates[-1]}"
             )
 
-        return matches[0]
+        return matches
 
     def run(self):
         # run profiler
@@ -137,26 +137,27 @@ class Benchmark:
         print(f"[Benchmark] {'='*40} Run Triton Operation {'='*40}")
         self.run_npu_profiler(fn=self.triton_op, trace_file=self.triton_perf_file_path)
 
-        # read perf data
-        torch_data = pd.read_csv(
-            self.get_latest_op_summary_csvs(self.torch_perf_file_path)
-        )
-        triton_data = pd.read_csv(
-            self.get_latest_op_summary_csvs(self.triton_perf_file_path)
-        )
+        torch_csv_list = self.get_latest_op_summary_csvs(self.torch_perf_file_path)
+        triton_csv_list = self.get_latest_op_summary_csvs(self.triton_perf_file_path)
+        torch_sum = 0.0
+        triton_sum = 0.0
+        for csv in torch_csv_list:
+            torch_data = pd.read_csv(csv)
+            if "Task Duration(us)" not in torch_data.columns:
+                raise ValueError(f"'task duration' column not found !")
+            torch_col = torch_data["Task Duration(us)"]
+            torch_sum += torch_col.sum()
 
-        if (
-            "Task Duration(us)" not in torch_data.columns
-            or "Task Duration(us)" not in triton_data.columns
-        ):
-            raise ValueError(f"'task duration' column not found !")
-
-        torch_col = torch_data["Task Duration(us)"]
-        triton_col = triton_data["Task Duration(us)"]
+        for csv in triton_csv_list:
+            triton_data = pd.read_csv(csv)
+            if "Task Duration(us)" not in triton_data.columns:
+                raise ValueError(f"'task duration' column not found !")
+            triton_col = triton_data["Task Duration(us)"]
+            triton_sum += triton_col.sum()
 
         # calculate speedup
-        torch_average = torch_col.sum() / self.active
-        triton_average = triton_col.sum() / self.active
+        torch_average = torch_sum / self.active
+        triton_average = triton_sum / self.active
         speedup = torch_average / triton_average
 
         # assert
