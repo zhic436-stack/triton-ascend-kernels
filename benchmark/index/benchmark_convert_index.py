@@ -17,47 +17,56 @@ def _triton_convert_reference_impl(
     prefill_workspace_request_ids: torch.Tensor | None = None,
     prefill_workspace_starts: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Reference implementation for triton_convert_req_index_to_global_index."""
-    num_tokens = req_ids.shape[0]
+    """Reference implementation for triton_convert_req_index_to_global_index (vectorized)."""
     max_blocks_per_req = block_table.shape[1]
-    result = torch.empty(
-        num_tokens, num_topk_tokens, dtype=torch.int32, device=req_ids.device
-    )
 
-    block_size = torch.tensor([block_size], dtype=torch.int32, device=req_ids.device)
+    # Compute block_id and offset for all tokens at once
+    block_id = token_indices // block_size  # [num_tokens, num_topk_tokens]
+    offset = token_indices % block_size  # [num_tokens, num_topk_tokens]
 
-    for token_id in range(num_tokens):
-        req_id = req_ids[token_id]
+    # Clamp block_id to valid range for indexing (invalid ones will be masked later)
+    block_id_clamped = block_id.clamp(0, max_blocks_per_req - 1)
 
-        # Determine if this token uses workspace or paged cache
-        use_prefill_workspace = False
-        workspace_start = 0
-        if HAS_PREFILL_WORKSPACE and prefill_workspace_request_ids is not None:
-            assert prefill_workspace_starts is not None
-            prefill_req_id = prefill_workspace_request_ids[token_id]
-            if prefill_req_id >= 0:
-                use_prefill_workspace = True
-                workspace_start = prefill_workspace_starts[prefill_req_id]
+    # Expand req_ids for advanced indexing: [num_tokens] -> [num_tokens, num_topk_tokens]
+    req_ids_expanded = req_ids.unsqueeze(1).expand(-1, num_topk_tokens)
 
-        for idx_id in range(num_topk_tokens):
-            token_idx = token_indices[token_id, idx_id]
+    # Get block numbers from block_table using advanced indexing
+    block_num = block_table[req_ids_expanded, block_id_clamped]
 
-            if token_idx == -1:
-                result[token_id, idx_id] = -1
-            elif use_prefill_workspace:
-                # Prefill + using prefill workspace: map to workspace offset
-                result[token_id, idx_id] = workspace_start + token_idx
-            else:
-                # Decode: map to paged cache
-                block_id = token_idx // block_size
-                if block_id >= max_blocks_per_req:
-                    result[token_id, idx_id] = -1
-                else:
-                    block_num = block_table[req_id, block_id]
-                    offset = token_idx % block_size
-                    result[token_id, idx_id] = block_num * block_size + offset
+    # Compute result for decode case: block_num * block_size + offset
+    result = block_num * block_size + offset
 
-    return result
+    # Handle out of bounds: block_id >= max_blocks_per_req -> -1
+    out_of_bounds_mask = block_id >= max_blocks_per_req
+    result = result.masked_fill(out_of_bounds_mask, -1)
+
+    # Handle prefill workspace if present
+    if HAS_PREFILL_WORKSPACE and prefill_workspace_request_ids is not None:
+        assert prefill_workspace_starts is not None
+
+        # Which tokens use workspace (prefill_workspace_request_ids >= 0)
+        use_workspace_mask = prefill_workspace_request_ids >= 0  # [num_tokens]
+
+        # Get workspace starts for each token (clamp to valid range for indexing)
+        workspace_req_ids_clamped = prefill_workspace_request_ids.clamp(min=0)
+        workspace_starts = prefill_workspace_starts[
+            workspace_req_ids_clamped
+        ]  # [num_tokens]
+
+        # Compute workspace result: workspace_start + token_idx
+        workspace_result = workspace_starts.unsqueeze(1) + token_indices
+
+        # Overwrite decode result with workspace result for workspace tokens
+        use_workspace_mask_expanded = use_workspace_mask.unsqueeze(1).expand(
+            -1, num_topk_tokens
+        )
+        result = torch.where(use_workspace_mask_expanded, workspace_result, result)
+
+    # Handle invalid token indices (-1) - applies to all cases
+    invalid_mask = token_indices == -1
+    result = result.masked_fill(invalid_mask, -1)
+
+    return result.to(torch.int32)
 
 
 @pytest.mark.parametrize("block_size", [8, 128])
