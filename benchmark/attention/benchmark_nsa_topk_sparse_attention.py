@@ -5,7 +5,9 @@ from typing import Optional
 import torch
 import pytest
 
-from triton_ascend_kernels.attention import topk_sparse_attention
+from triton_ascend_kernels.attention.nsa_topk_sparse_attention import (
+    topk_sparse_attention,
+)
 from benchmark.utils import Benchmark, OpType
 
 
