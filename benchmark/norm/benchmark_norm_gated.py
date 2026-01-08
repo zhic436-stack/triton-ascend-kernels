@@ -109,7 +109,6 @@ DTYPES = [torch.bfloat16, torch.float32]
 NUM_TOKENS = [
     1,
     512,
-    32767,
 ]
 HIDDEN_SIZES = [1024]
 GROUP_SIZES = [None, 64]  # None means full hidden size
