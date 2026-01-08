@@ -229,7 +229,10 @@ def layer_norm_fwd(
             // get_dyn_size(BLOCK_N * group_size)
             // 2
         )
-        BLOCK_M = min(max(BLOCK_M, 1), rows_per_prog)
+
+        BLOCK_M = triton.next_power_of_2(BLOCK_M) // 2
+        BLOCK_M = max(BLOCK_M, 1)
+        rows_per_prog = triton.cdiv(rows_per_prog, BLOCK_M) * BLOCK_M
 
     # Update grid to use rows_per_block
     grid = (num_progs,)
