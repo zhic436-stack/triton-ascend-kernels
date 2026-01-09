@@ -18,6 +18,7 @@ triton-ascend-kernels/
 ├── src/
 │   └── triton_ascend_kernels/     # 主体源代码目录
 ├── tests/                         # 功能测试用例目录
+├── build.sh                       # 构建脚本
 ├── CONTRBUTING.md                 # 贡献指南
 ├── LICENSE                        # 许可证
 ├── README.md                      # 文档入口
