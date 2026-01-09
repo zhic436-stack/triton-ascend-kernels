@@ -15,9 +15,8 @@
 ## 编译构建
 
 在项目根目录下执行以下命令构建whl包：
-```
-pip install build
-python3 -m build
+```shell
+bash build.sh build
 ```
 
 ## 测试验证
@@ -25,10 +24,8 @@ python3 -m build
 在项目根目录下执行以下命令进行测试验证：
 
 ```shell
-# 以可编辑模式安装triton-ascend-kernels包
-pip install -e .'[dev]'
 # 执行全量测试用例（涵盖tests目录和benchmark目录下的全部用例）
-pytest -n 16 --dist loadgroup
+bash build.sh test
 # 执行单个测试用例（以tests/gemm/test_matmul.py为例）
 pytest tests/gemm/test_matmmul.py
 ```
