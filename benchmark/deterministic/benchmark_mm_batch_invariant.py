@@ -7,14 +7,23 @@ from benchmark.utils import Benchmark, OpType
 
 
 def linear_torch(x, y):
-    return torch.matmul(x, y.t())
+    K = x.shape[1]
+    x1 = x[:, : K // 2]
+    x2 = x[:, K // 2 :]
+    y1 = y[:, : K // 2]
+    y2 = y[:, K // 2 :]
+
+    partial_result1 = torch.matmul(x1, y1.t())
+    partial_result2 = torch.matmul(x2, y2.t())
+
+    return partial_result1 + partial_result2
 
 
 @pytest.mark.xdist_group("benchmark")
 @pytest.mark.parametrize("M", [1])
 @pytest.mark.parametrize("K", [1024])
 @pytest.mark.parametrize("N", [151936])
-def test_benchmark_mean_batch_invariant(
+def test_benchmark_mm_batch_invariant(
     M: int,
     K: int,
     N: int,
