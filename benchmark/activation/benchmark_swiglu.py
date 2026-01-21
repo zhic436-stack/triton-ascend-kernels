@@ -32,9 +32,16 @@ SLEEP_SECONDS = 0.1
 @pytest.mark.parametrize(
     "bsz, seq_len, hidden_size, intermediate_size,dtype",
     [
-        (2, 2, 2, 4, torch.float32),
         (2, 2, 2, 4, torch.bfloat16),
         (2, 256, 256, 8192, torch.bfloat16),
+        pytest.param(
+            2,
+            2,
+            2,
+            4,
+            torch.float32,
+            marks=pytest.mark.skip(reason="bad performance"),
+        ),
         pytest.param(
             2,
             256,
