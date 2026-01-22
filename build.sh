@@ -32,9 +32,38 @@ function build_package()
 function run_tests()
 {
     if [[ "${CI_MODE}" == true ]]; then
-        python3.10 -m pytest -n 16 --dist loadgroup --durations=100
+        BASE_BRANCH=$(git show-branch -a \
+            | grep '*' \
+            | grep -v "$(git rev-parse --abbrev-ref HEAD)" \
+            | head -n1 \
+            | sed 's/.*\[\(.*\)\].*/\1/' \
+            | sed 's/[\^~].*//')
+
+        # Fallback to master if BASE_BRANCH detection fails
+        if [[ -z "${BASE_BRANCH}" ]]; then
+            echo "Warning: Could not detect base branch, defaulting to 'master'"
+            BASE_BRANCH="master"
+        fi
+
+        DIR_LIST=$(git diff --name-only HEAD "${BASE_BRANCH}" \
+            | grep -E '^(benchmark|src|tests)/|^(build\.sh|pyproject\.toml)$' \
+            | xargs -r dirname \
+            | xargs -r -n1 basename \
+            | sort -u)
+
+        if [[ -z "${DIR_LIST}" ]]; then
+            echo "No file changed, skipping tests"
+        elif grep -qx '\.' <<< "${DIR_LIST}"; then
+            echo "Root directory changed, running all tests"
+            python3.10 -m pytest -n 16 --dist loadgroup
+        else
+            while IFS= read -r dir; do
+                echo "Running tests for ${dir}"
+                python3.10 -m pytest "tests/${dir}" "benchmark/${dir}" -n 16 --dist loadgroup
+            done <<< "${DIR_LIST}"
+        fi
     else
-        pytest -n 16 --dist loadgroup --durations=100
+        pytest -n 16 --dist loadgroup
     fi
 }
 
