@@ -11,21 +11,15 @@ function init_env()
     # Setup CANN environment
     if [[ -z "${ASCEND_HOME_PATH}" ]]; then
         echo "ASCEND_HOME_PATH is not set, try to source from default path."
-        source /usr/local/Ascend/cann/set_env.sh
+        source /usr/local/Ascend/ascend-toolkit/set_env.sh
     fi
 
     # Install dependencies
     pip install -e .'[dev]'
 
-    # In CI mode, uninstall triton_ascend if installed
+    # In CI mode, use specific version of bishengir
     if [[ "${CI_MODE}" == true ]]; then
         export PATH=/usr/local/Ascend/8.5.0/compiler/bishengir/bin:$PATH
-
-        if pip show triton_ascend >/dev/null 2>&1; then
-            echo "CI mode: triton_ascend is installed, uninstalling..."
-            pip uninstall -y triton_ascend
-        fi
-        pip install -i https://test.pypi.org/simple/ triton-ascend==3.2.0.dev20251225 --trusted-host test.pypi.org --trusted-host test-files.pythonhosted.org
     fi
 }
 
@@ -38,9 +32,9 @@ function build_package()
 function run_tests()
 {
     if [[ "${CI_MODE}" == true ]]; then
-        python3.10 -m pytest -n 16 --dist loadgroup
+        python3.10 -m pytest -n 16 --dist loadgroup --durations=100
     else
-        pytest -n 16 --dist loadgroup
+        pytest -n 16 --dist loadgroup --durations=100
     fi
 }
 
