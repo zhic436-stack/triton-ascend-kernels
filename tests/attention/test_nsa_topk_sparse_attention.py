@@ -130,9 +130,6 @@ def generate_topk_idx_example(
     return topk_idx
 
 
-@pytest.mark.skipif(
-    True, reason="Due to accuracy issue, NSA topk sparse attention test is skipped."
-)
 @pytest.mark.parametrize("seqlens", [[100, 200, 256]])
 @pytest.mark.parametrize("num_heads", [[8, 1]])
 @pytest.mark.parametrize("head_dim", [16])

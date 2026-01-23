@@ -256,36 +256,37 @@ def count_kernel(
     off_n = tl.arange(0, BLOCK_SIZE_N)
     x_ptr = x_ptr + pid_h * stride_xh + seq_start * stride_xn
 
-    # init y
-    y = tl.zeros((BLOCK_SIZE_R,), dtype=tl.int32)
     # loop
-    for i in range(0, seq_len, BLOCK_SIZE_N):
-        mask = (off_n < seq_len - i)[:, None] & (off_k < topk)[None, :]
-        x = tl.load(
-            x_ptr
-            + off_n[:, None] * stride_xn
-            + off_k[None, :] * stride_xk
-            + i * stride_xn,
-            mask=mask,
-            other=-1,
+    for j in range(0, num_blocks, BLOCK_SIZE_R):
+        y = tl.zeros((BLOCK_SIZE_R,), dtype=tl.int32)
+        for i in range(0, seq_len, BLOCK_SIZE_N):
+            mask = (off_n < seq_len - i)[:, None] & (off_k < topk)[None, :]
+            x = tl.load(
+                x_ptr
+                + off_n[:, None] * stride_xn
+                + off_k[None, :] * stride_xk
+                + i * stride_xn,
+                mask=mask,
+                other=-1,
+            )
+            x = tl.where(mask, x, -1)
+            x = tl.ravel(x)
+            bins = tl.arange(0, BLOCK_SIZE_R) + j
+            # Create comparison mask: x[i] == bins[j]
+            equal_mask = x[:, None] == bins[None, :]  # shape: (len(x), BLOCK_SIZE_R)
+            # Only count valid indices (e.g., not -1)
+            valid_mask = x[:, None] >= 0
+            count_mask = tl.where(valid_mask, equal_mask, 0)
+            # Sum over the x dimension to get count per bin
+            hist = tl.sum(count_mask, axis=0)  # (BLOCK_SIZE_R,)
+            # Accumulate
+            y += hist
+        # store result
+        off_r = tl.arange(0, BLOCK_SIZE_R) + j
+        y_ptrs = (
+            y_ptr + pid_h * stride_yh + blocks_start * stride_yn + off_r * stride_yn
         )
-        x = tl.where(mask, x, -1)
-        x = tl.ravel(x)
-        bins = tl.arange(0, BLOCK_SIZE_R)
-        # Create comparison mask: x[i] == bins[j]
-        equal_mask = x[:, None] == bins[None, :]  # shape: (len(x), BLOCK_SIZE_R)
-        # Only count valid indices (e.g., not -1)
-        valid_mask = x[:, None] >= 0
-        count_mask = tl.where(valid_mask, equal_mask, 0)
-        # Sum over the x dimension to get count per bin
-        hist = tl.sum(count_mask, axis=0)  # (BLOCK_SIZE_R,)
-        # Accumulate
-        y += hist
-    # store result
-    off_r = tl.arange(0, BLOCK_SIZE_R)
-    y_ptr = y_ptr + pid_h * stride_yh + blocks_start * stride_yn
-    y_ptrs = y_ptr + off_r * stride_yn
-    tl.store(y_ptrs, y.to(y_ptr.dtype.element_ty), mask=off_r < num_blocks)
+        tl.store(y_ptrs, y.to(y_ptr.dtype.element_ty), mask=off_r < num_blocks)
 
 
 def count_query(
@@ -298,58 +299,31 @@ def count_query(
     seqlens = cu_seqlens[1:] - cu_seqlens[:-1]
     seqblocks = cu_seqblocks[1:] - cu_seqblocks[:-1]
     batch_size = seqlens.shape[0]
-    total_blocks = cu_seqblocks[-1].item()  # total number of blocks
-
     BLOCK_SIZE_K = triton.next_power_of_2(topk)
-    BLOCK_SIZE_N = triton.next_power_of_2(32 // BLOCK_SIZE_K)
-    BLOCK_CHUNK_SIZE_R = 256
-    BLOCK_SIZE_R = min(
-        triton.next_power_of_2(seqblocks.max().item() + 2), BLOCK_CHUNK_SIZE_R
-    )
-
+    BLOCK_SIZE_N = triton.next_power_of_2(128 // BLOCK_SIZE_K)
+    BLOCK_SIZE_R = 16
+    num = triton.next_power_of_2(seqblocks.max().item() + 2)
     active_query_count = torch.zeros(
-        num_kv_heads, total_blocks, dtype=torch.int32, device=topk_idx.device
+        num_kv_heads, cu_seqblocks[-1], dtype=torch.int32, device=topk_idx.device
     )
-
-    num_chunks = (total_blocks + BLOCK_SIZE_R - 1) // BLOCK_SIZE_R
-    for chunk_id in range(num_chunks):
-        chunk_start = chunk_id * BLOCK_SIZE_R
-        chunk_end = min(chunk_start + BLOCK_SIZE_R, total_blocks)
-        chunk_size = chunk_end - chunk_start
-
-        mask = (topk_idx >= chunk_start) & (topk_idx < chunk_end)
-        topk_idx_filtered = torch.where(mask, topk_idx - chunk_start, -1)
-
-        local_cu_seqblocks = []
-        for b in range(batch_size + 1):
-            global_block = cu_seqblocks[b].item()
-            local_block = max(0, min(global_block - chunk_start, chunk_size))
-            local_cu_seqblocks.append(local_block)
-        local_cu_seqblocks = torch.tensor(
-            local_cu_seqblocks, dtype=torch.int32, device=topk_idx.device
-        )
-
-        local_active = torch.zeros(
-            num_kv_heads, chunk_size, dtype=torch.int32, device=topk_idx.device
-        )
-        grid = (num_kv_heads, batch_size)
-        count_kernel[grid](
-            topk_idx_filtered,
-            local_active,
-            cu_seqlens,
-            local_cu_seqblocks,
-            topk,
-            topk_idx_filtered.stride(0),
-            topk_idx_filtered.stride(1),
-            topk_idx_filtered.stride(2),
-            local_active.stride(0),
-            local_active.stride(1),
-            BLOCK_SIZE_N=BLOCK_SIZE_N,
-            BLOCK_SIZE_K=BLOCK_SIZE_K,
-            BLOCK_SIZE_R=BLOCK_SIZE_R,
-        )
-        active_query_count[:, chunk_start:chunk_end] = local_active[:, :chunk_size]
-
+    grid = (num_kv_heads, batch_size)
+    count_kernel[grid](
+        topk_idx,
+        active_query_count,
+        cu_seqlens,
+        cu_seqblocks,
+        topk,
+        topk_idx.stride(0),
+        topk_idx.stride(1),
+        topk_idx.stride(2),
+        active_query_count.stride(0),
+        active_query_count.stride(1),
+        BLOCK_SIZE_N=BLOCK_SIZE_N,
+        BLOCK_SIZE_K=BLOCK_SIZE_K,
+        BLOCK_SIZE_R=BLOCK_SIZE_R,
+        num_warps=4,
+        num_stages=3,
+    )
     return active_query_count
 
 
