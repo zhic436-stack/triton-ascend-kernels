@@ -303,7 +303,7 @@ def efficient_entropy_kernel_general_mainloop(
 
 
 @triton.autotune(
-    configs=[triton.Config({"BLOCK_SIZE_M": 8, "BLOCK_SIZE_N": 32})],
+    configs=[triton.Config({"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 64})],
     key=["num_tokens", "num_splits"],
 )
 @triton.jit
@@ -424,7 +424,7 @@ def efficient_entropy_triton_kernel_epilogue(
 
 
 @triton.autotune(
-    configs=[triton.Config({"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 64})],
+    configs=[triton.Config({"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 128})],
     key=["num_tokens", "num_splits"],
 )
 @triton.jit
@@ -524,7 +524,7 @@ def efficient_entropy_triton_kernel_epilogue_tp(
     )
 
 
-@triton.autotune(configs=[triton.Config({"BLOCK_SIZE_M": 16})], key=["num_tokens"])
+@triton.autotune(configs=[triton.Config({"BLOCK_SIZE_M": 128})], key=["num_tokens"])
 @triton.jit
 def efficient_entropy_triton_epilogue_tp_update(
     num_tokens,
