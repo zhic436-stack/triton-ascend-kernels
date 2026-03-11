@@ -592,6 +592,9 @@ def dsa_decode_forward(
         BLOCK_SBS=BLOCK_SBS,
         BLOCK_K=BLOCK_K,
         BLOCK_V=BLOCK_V,
+        multibuffer=True,
+        limit_auto_multi_buffer_only_for_local_buffer=False,
+        set_workspace_multibuffer=4,
     )
 
     return o
