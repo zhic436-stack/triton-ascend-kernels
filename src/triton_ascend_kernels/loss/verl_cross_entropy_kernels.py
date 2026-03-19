@@ -118,7 +118,7 @@ class Config:
         _use_triton (bool): Whether to use Triton kernels for computation. Defaults to True.
     """
 
-    _backward: BackwardEnum = BackwardEnum._Split_Dlogits_N
+    _backward: BackwardEnum = BackwardEnum._Total_Separate
     _use_triton: bool = True
 
 
@@ -136,12 +136,7 @@ def set_backward_method(backward_method: BackwardEnum):
 @triton.autotune(
     configs=[
         triton.Config(
-            {"BLOCK_SIZE_M": 64, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128},
-            num_stages=3,
-            num_warps=8,
-        ),
-        triton.Config(
-            {"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 256, "BLOCK_SIZE_K": 128},
+            {"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128},
             num_stages=3,
             num_warps=8,
         ),
@@ -303,7 +298,7 @@ def efficient_entropy_kernel_general_mainloop(
 
 
 @triton.autotune(
-    configs=[triton.Config({"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 64})],
+    configs=[triton.Config({"BLOCK_SIZE_M": 32, "BLOCK_SIZE_N": 128})],
     key=["num_tokens", "num_splits"],
 )
 @triton.jit
@@ -524,7 +519,7 @@ def efficient_entropy_triton_kernel_epilogue_tp(
     )
 
 
-@triton.autotune(configs=[triton.Config({"BLOCK_SIZE_M": 128})], key=["num_tokens"])
+@triton.autotune(configs=[triton.Config({"BLOCK_SIZE_M": 512})], key=["num_tokens"])
 @triton.jit
 def efficient_entropy_triton_epilogue_tp_update(
     num_tokens,
@@ -546,37 +541,33 @@ def efficient_entropy_triton_epilogue_tp_update(
 
     offs_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
 
-    eps = 1e-12
-    eps_f32 = tl.full([1], eps, tl.float32)
-
     maximum = tl.load(maximum_ptr + offs_m * stride_maximum, mask=offs_m < num_tokens)
     accumulate = tl.load(
         accumulate_ptr + offs_m * stride_accumulate, mask=offs_m < num_tokens
     )
 
-    accumulate_safe = tl.maximum(accumulate, eps_f32)
-
     entropy_b = tl.load(
         entropy_b_ptr + offs_m * stride_entropy_b, mask=offs_m < num_tokens
     )
-    entropy_b = tl.fdiv(entropy_b, accumulate_safe)
+    entropy_b = tl.fdiv(entropy_b, accumulate)
     tl.store(
         entropy_b_ptr + offs_m * stride_entropy_b, entropy_b, mask=offs_m < num_tokens
     )
 
-    entropy = tl.log(accumulate_safe) + maximum - entropy_b
+    entropy = tl.log(accumulate) + maximum - entropy_b
     tl.store(entropy_ptr + offs_m * stride_entropy, entropy, mask=offs_m < num_tokens)
 
     logprobs = tl.load(
         logprobs_ptr + offs_m * stride_logprobs, mask=offs_m < num_tokens
     )
-    logprobs = maximum + tl.log(accumulate_safe) - logprobs
+    logprobs = maximum + tl.log(accumulate) - logprobs
 
     logprobs = -1 * logprobs
     if reduction == 0:
         tl.store(
             logprobs_ptr + offs_m * stride_logprobs, logprobs, mask=offs_m < num_tokens
         )
+
     elif reduction == 1:
         logprobs_scalar = tl.sum(logprobs, axis=0)
         tl.atomic_add(logprobs_scalar_ptr, logprobs_scalar)
@@ -655,7 +646,7 @@ def efficient_entropy_forward(
         and entropy_b.is_contiguous()
     )
 
-    vocab_per_split = 1024
+    vocab_per_split = 512
     assert vocab_per_split % 128 == 0
     num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
 
@@ -1730,8 +1721,8 @@ def efficient_entropy_backward_kernel_d_weight(
         triton.Config(
             {
                 "BLOCK_SIZE_M": 64,
-                "BLOCK_SIZE_N": 128,
-                "BLOCK_SIZE_K": 256,
+                "BLOCK_SIZE_N": 64,
+                "BLOCK_SIZE_K": 128,
                 "GROUP_SIZE_M": 16,
             },
         ),
@@ -2012,3 +2003,405 @@ def run_triton_d_hidden(
         num_aicores,
     )
     return d_hidden
+
+
+@triton.autotune(
+    configs=[
+        triton.Config({"BLOCK_M": 32, "BLOCK_K": 64, "BLOCK_N": 128}),
+    ],
+    key=["num_tokens", "hidden_size", "vocab_size"],
+)
+@triton.jit
+def aikg_efficient_entropy_backward_d_hidden_001_kernel(
+    num_tokens,
+    hidden_size,
+    vocab_size,
+    hidden_ptr,
+    stride_hidden_m,
+    stride_hidden_k,
+    weight_ptr,
+    stride_weight_n,
+    stride_weight_k,
+    labels_ptr,
+    stride_labels,
+    maximum_ptr,
+    stride_maximum,
+    accu_ptr,
+    stride_accu,
+    entropy_b_ptr,
+    stride_entropy_b,
+    d_entropy_ptr,
+    stride_d_entropy,
+    d_logprobs_ptr,
+    stride_d_logprobs,
+    d_hidden_ptr,
+    stride_d_hidden_m,
+    stride_d_hidden_k,
+    rcp_temperature,
+    reduction,
+    BLOCK_M: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+    num_cores: tl.constexpr,
+):
+    """
+    Computes d_hidden gradient for efficient entropy backward pass.
+    Uses fixed core count grid strategy for Ascend NPU.
+    """
+    pid = tl.program_id(axis=0)
+
+    num_blocks_m = tl.cdiv(num_tokens, BLOCK_M)
+    num_blocks_k = tl.cdiv(hidden_size, BLOCK_K)
+    total_blocks = num_blocks_m * num_blocks_k
+
+    # Each core processes multiple blocks in a stride loop
+    for block_idx in range(pid, total_blocks, num_cores):
+        m_outer = block_idx // num_blocks_k
+        k_outer = block_idx % num_blocks_k
+        m_start = m_outer * BLOCK_M
+        k_start = k_outer * BLOCK_K
+
+        # Offsets for M and K dimensions
+        offs_m = m_start + tl.arange(0, BLOCK_M)
+        offs_k = k_start + tl.arange(0, BLOCK_K)
+
+        # Load scalar inputs for current M block
+        mask_m = offs_m < num_tokens
+
+        max_tile = tl.load(
+            maximum_ptr + offs_m * stride_maximum, mask=mask_m, other=0.0
+        )
+        accu_tile = tl.load(accu_ptr + offs_m * stride_accu, mask=mask_m, other=1e-6)
+        accu_rcp_tile = 1.0 / accu_tile
+        d_ent_tile = tl.load(
+            d_entropy_ptr + offs_m * stride_d_entropy, mask=mask_m, other=0.0
+        )
+        ent_b_tile = tl.load(
+            entropy_b_ptr + offs_m * stride_entropy_b, mask=mask_m, other=0.0
+        )
+        lbl_tile = tl.load(
+            labels_ptr + offs_m * stride_labels, mask=mask_m, other=0
+        ).to(tl.int32)
+
+        # Handle d_logprobs reduction logic
+        if reduction == 0:
+            dlp_tile = tl.load(
+                d_logprobs_ptr + offs_m * stride_d_logprobs, mask=mask_m, other=0.0
+            )
+        elif reduction == 1:
+            dlp_val = tl.load(d_logprobs_ptr)
+            dlp_tile = tl.broadcast_to(dlp_val, [BLOCK_M])
+        else:
+            dlp_val = tl.load(d_logprobs_ptr)
+            dlp_tile = tl.broadcast_to(dlp_val / num_tokens.to(tl.float32), [BLOCK_M])
+
+        dlp_tile = -1.0 * dlp_tile
+
+        # Accumulator for d_hidden output tile
+        d_hidden_acc = tl.zeros((BLOCK_M, BLOCK_K), dtype=tl.float32)
+
+        # Iterate over Vocab (N dimension)
+        for n_outer in range(0, tl.cdiv(vocab_size, BLOCK_N)):
+            n_start = n_outer * BLOCK_N
+            offs_n = n_start + tl.arange(0, BLOCK_N)
+            mask_n = offs_n < vocab_size
+
+            # 1. Compute Logits = Hidden @ Weight.T
+            logits = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+            for k_inner in range(0, tl.cdiv(hidden_size, BLOCK_K)):
+                k_inner_start = k_inner * BLOCK_K
+                offs_k_inner = k_inner_start + tl.arange(0, BLOCK_K)
+                mask_k_inner = offs_k_inner < hidden_size
+
+                # Load hidden block: [BLOCK_M, BLOCK_K]
+                h_ptrs = hidden_ptr + (
+                    offs_m[:, None] * stride_hidden_m
+                    + offs_k_inner[None, :] * stride_hidden_k
+                )
+                h_tile = tl.load(
+                    h_ptrs, mask=mask_m[:, None] & mask_k_inner[None, :], other=0.0
+                )
+
+                # Load weight block: [BLOCK_N, BLOCK_K]
+                w_ptrs = weight_ptr + (
+                    offs_n[:, None] * stride_weight_n
+                    + offs_k_inner[None, :] * stride_weight_k
+                )
+                w_tile = tl.load(
+                    w_ptrs, mask=mask_n[:, None] & mask_k_inner[None, :], other=0.0
+                )
+
+                # H [M, K] @ W.T [K, N] -> Logits [M, N]
+                logits = tl.dot(h_tile, w_tile.trans(), logits)
+
+            # 2. Compute d_logits
+            logits = logits * rcp_temperature
+
+            exp_tile = tl.exp(logits - max_tile[:, None])
+            prob_tile = exp_tile * accu_rcp_tile[:, None]
+
+            # Generate mask: (vocab_id == label)
+            # We need to check if any column index in offs_n matches the label for each row
+            # Since labels is per row, we broadcast labels to [BLOCK_M, BLOCK_N] and compare with offs_n
+            # However, labels are specific values, not indices relative to n_start.
+            # We need to check if label is in the current block [n_start, n_start + BLOCK_N)
+            # and if so, which column.
+
+            # Create a mask for the current block: 1 if label is in this block, 0 otherwise
+            # And also identify the column index within the block
+            # Efficient way: check if (label >= n_start) and (label < n_start + BLOCK_N)
+            # If true, the column is label - n_start
+
+            # Since we are in a loop over n_outer, we can compute the mask for the current block
+
+            # To avoid complex broadcasting logic with arange, we can iterate or use specific ops
+            # Here we use a simplified approach assuming labels are integers
+            # We construct a mask where the column corresponding to the label is 1
+
+            # Note: This part is tricky in Triton without loops or complex indexing.
+            # We use a broadcast comparison.
+            # lbl_tile is [BLOCK_M]. We need to compare it with every element in offs_n [BLOCK_N].
+            # Result is [BLOCK_M, BLOCK_N].
+
+            # However, offs_n are absolute indices. We need to check equality.
+            mask_tile = lbl_tile[:, None] == offs_n[None, :]
+
+            term1 = (prob_tile - mask_tile) * dlp_tile[:, None]
+
+            term2_inner = logits - ent_b_tile[:, None]
+            prob_neg = -1.0 * prob_tile
+            term2 = prob_neg * term2_inner * d_ent_tile[:, None]
+
+            d_logits_tile = (term1 + term2) * rcp_temperature
+
+            # 3. Accumulate d_hidden: d_hidden += d_logits @ Weight
+            # Load weight block corresponding to current N and output K
+            # We need weight [BLOCK_N, BLOCK_K] where K is the output K dimension (k_start to k_start + BLOCK_K)
+
+            w_grad_ptrs = weight_ptr + (
+                offs_n[:, None] * stride_weight_n + offs_k[None, :] * stride_weight_k
+            )
+            w_grad_tile = tl.load(
+                w_grad_ptrs,
+                mask=mask_n[:, None] & (offs_k[None, :] < hidden_size),
+                other=0.0,
+            )
+
+            # d_logits [M, N] @ w_grad [N, K] -> d_hidden [M, K]
+            d_hidden_acc = tl.dot(
+                d_logits_tile.to(w_grad_tile.dtype), w_grad_tile, d_hidden_acc
+            )
+
+        # Write back result
+        mask_out = mask_m[:, None] & (offs_k[None, :] < hidden_size)
+        tl.store(
+            d_hidden_ptr
+            + (
+                offs_m[:, None] * stride_d_hidden_m
+                + offs_k[None, :] * stride_d_hidden_k
+            ),
+            d_hidden_acc,
+            mask=mask_out,
+        )
+
+
+def run_triton_d_hidden_aikg(
+    hidden,
+    weight,
+    labels,
+    maximum,
+    accu,
+    d_entropy,
+    d_logprobs,
+    entropy_b,
+    d_hidden,
+    temperature=1.5,
+    reduction_mode=0,
+    rank=0,
+):
+    num_tokens = hidden.size(0)
+    hidden_size = hidden.size(1)
+    vocab_size = weight.size(0)
+
+    def d_hidden_grid(meta):
+        try:
+            num_cores = torch_npu.npu.npu_config.get_device_limit(0).get(
+                "cube_core_num", 20
+            )
+        except Exception:
+            num_cores = 20
+        return (num_cores,)
+
+    rcp_temperature = 1.0 / temperature
+    num_aicores = get_npu_aicore_num()
+    aikg_efficient_entropy_backward_d_hidden_001_kernel[d_hidden_grid](
+        num_tokens,
+        hidden_size,
+        vocab_size,
+        hidden,
+        hidden.stride(0),
+        hidden.stride(1),
+        weight,
+        weight.stride(0),
+        weight.stride(1),
+        labels,
+        labels.stride(0),
+        maximum,
+        maximum.stride(0),
+        accu,
+        accu.stride(0),
+        entropy_b,
+        entropy_b.stride(0),
+        d_entropy,
+        d_entropy.stride(0),
+        d_logprobs,
+        d_logprobs.stride(0) if reduction_mode == 0 else 0,
+        d_hidden,
+        d_hidden.stride(0),
+        d_hidden.stride(1),
+        rcp_temperature,
+        reduction_mode,
+        num_cores=num_aicores,
+    )
+    return d_hidden
+
+
+def run_triton_fwd_mainloop(
+    hidden,
+    weight,
+    labels,
+    maximum,
+    accu,
+    entropy_b,
+    temperature=1.5,
+    reduction_mode=0,
+    rank=0,
+):
+    num_tokens = hidden.size(0)
+    hidden_size = hidden.size(1)
+    vocab_size = weight.size(0)
+    vocab_per_split = 1024
+
+    rcp_temperature = 1.0 / temperature
+
+    if reduction_mode == EntropyReductionEnum._None:
+        logprobs = torch.empty((num_tokens,), device=hidden.device, dtype=torch.float32)
+    elif reduction_mode in (EntropyReductionEnum._Sum, EntropyReductionEnum._Mean):
+        logprobs = torch.empty((), device=hidden.device, dtype=torch.float32)
+    else:
+        raise ValueError(f"Invalid reduction: {reduction}")
+
+    if reduction_mode == EntropyReductionEnum._None:
+        _logprobs = logprobs
+    else:
+        _logprobs = torch.empty(
+            (num_tokens,), device=hidden.device, dtype=torch.float32
+        )
+    num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
+
+    def mainloop_grid(meta):
+        return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * num_splits,)
+
+    efficient_entropy_kernel_general_mainloop[mainloop_grid](
+        rank,
+        hidden,
+        weight,
+        labels,
+        num_tokens,
+        hidden_size,
+        vocab_size,
+        vocab_per_split,
+        hidden.stride(0),
+        hidden.stride(1),
+        weight.stride(0),
+        weight.stride(1),
+        maximum,
+        maximum.stride(0),
+        maximum.stride(1),
+        accu,
+        accu.stride(0),
+        accu.stride(1),
+        entropy_b,
+        entropy_b.stride(0),
+        entropy_b.stride(1),
+        _logprobs,
+        _logprobs.stride(0),
+        logprobs,
+        1.0 / temperature,
+    )
+
+
+def run_epilogue_tp(num_tokens, vocab_size, _max, _max_backup, _accu, _entropy_b):
+    device = "npu"
+    vocab_per_split = 1024
+
+    num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
+
+    maximum = torch.empty((num_tokens,), dtype=torch.float32, device=device)
+    accumulate = torch.empty((num_tokens,), dtype=torch.float32, device=device)
+    entropy_b = torch.empty((num_tokens,), dtype=torch.float32, device=device)
+
+    def epilogue_grid(meta):
+        return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]),)
+
+    efficient_entropy_triton_kernel_epilogue_tp[epilogue_grid](
+        num_tokens,
+        num_splits,
+        _max,
+        _max.stride(0),
+        _max.stride(1),
+        _max_backup,
+        _max_backup.stride(0),
+        _max_backup.stride(1),
+        _accu,
+        _accu.stride(0),
+        _accu.stride(1),
+        _entropy_b,
+        _entropy_b.stride(0),
+        _entropy_b.stride(1),
+        maximum,
+        maximum.stride(0),
+        accumulate,
+        accumulate.stride(0),
+        entropy_b,
+        entropy_b.stride(0),
+    )
+    return maximum, accumulate, entropy_b
+
+
+def run_epilogue_update(
+    num_tokens,
+    vocab_size,
+    _logprobs,
+    maximum,
+    accumulate,
+    entropy_b,
+    reduction: int = 0,
+):
+    device = _logprobs.device
+
+    def epilogue_grid(meta):
+        return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]),)
+
+    logprobs_scalar = torch.zeros((), dtype=torch.float32, device=device)
+    entropy = torch.zeros_like(maximum)
+    logprobs_st = torch.zeros_like(_logprobs)
+
+    efficient_entropy_triton_epilogue_tp_update[epilogue_grid](
+        num_tokens,
+        _logprobs,
+        _logprobs.stride(0),
+        maximum,
+        maximum.stride(0),
+        accumulate,
+        accumulate.stride(0),
+        entropy_b,
+        entropy_b.stride(0),
+        entropy,
+        entropy.stride(0),
+        logprobs_scalar,
+        reduction,
+    )
+
+    return entropy_b, entropy, _logprobs, logprobs_scalar
