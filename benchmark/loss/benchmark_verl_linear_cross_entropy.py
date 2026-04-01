@@ -134,6 +134,7 @@ def test_benchmark_linear_cross_entropy(
         )
         benchmark.run()
 
+
 @pytest.mark.skipif(True, reason="Due to not enough memory, verl test skipped")
 @pytest.mark.parametrize(
     "batch_size, num_tokens, hidden_size, vocab_size", LINEAR_CE_CASES

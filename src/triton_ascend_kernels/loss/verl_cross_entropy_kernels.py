@@ -9,7 +9,16 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 import pytest
+import torch_npu
+
+import triton.runtime.driver as driver
 from triton_ascend_kernels.utils import get_npu_aicore_num
+
+
+device = torch_npu.npu.current_device()
+properties = driver.active.utils.get_device_properties(device)
+vectorcore_num = properties["num_vectorcore"]
+aicore_num = properties["num_aicore"]
 
 try:
     import triton
@@ -174,127 +183,115 @@ def efficient_entropy_kernel_general_mainloop(
     BLOCK_SIZE_M: tl.constexpr,
     BLOCK_SIZE_N: tl.constexpr,
     BLOCK_SIZE_K: tl.constexpr,
+    aicore_num,
 ):
     """
     forward mainloop
     """
-    pid = tl.program_id(axis=0)
-    num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
-    num_pid_m = tl.cdiv(num_tokens, BLOCK_SIZE_M)
+    NUM_BLOCKS_M = tl.cdiv(num_tokens, BLOCK_SIZE_M)
+    NUM_BLOCKS_N = (vocab_size + vocab_per_split - 1) // vocab_per_split
+    NUM_BLOCKS = NUM_BLOCKS_M * NUM_BLOCKS_N
 
-    pid_m = pid % num_pid_m
-    pid_n = pid // num_pid_m
-    num_pid_n = tl.cdiv(
-        min(vocab_per_split, vocab_size - (pid_n * vocab_per_split)), BLOCK_SIZE_N
-    )
+    pid = tl.program_id(0)
 
-    if pid_m == 0 and pid_n == 0:
-        tl.store(global_logprobs_scalar_ptr, 0.0)
+    for block_idx in range(pid, NUM_BLOCKS, aicore_num):
+        task_m_idx = block_idx % NUM_BLOCKS_M
+        task_n_idx = block_idx // NUM_BLOCKS_M
 
-    # create pointers for the first blocks of hidden
-    offs_am = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
-    offs_k = tl.arange(0, BLOCK_SIZE_K)
+        offs_am = task_m_idx * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
+        offs_k = tl.arange(0, BLOCK_SIZE_K)
+        offs_bn_base = task_n_idx * vocab_per_split
+        labels = tl.load(labels_ptr + offs_am, mask=offs_am < num_tokens).to(tl.float32)
+        _max = tl.full((BLOCK_SIZE_M,), -float("inf"), dtype=tl.float32)
+        _accu = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+        _entropy_b = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
+        _logprobs = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
 
-    # load labels for this block
-    labels = tl.load(labels_ptr + offs_am, mask=offs_am < num_tokens)
-    labels = labels.to(tl.float32)
-    # traverse over N dimension
-
-    _max = tl.full((BLOCK_SIZE_M,), -float("inf"), dtype=tl.float32)
-    _accu = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
-    _entropy_b = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
-    _logprobs = tl.zeros((BLOCK_SIZE_M,), dtype=tl.float32)
-    for n in range(0, num_pid_n):
-        offs_bn = (
-            pid_n * vocab_per_split + n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
+        num_pid_n = tl.cdiv(
+            min(vocab_per_split, vocab_size - offs_bn_base), BLOCK_SIZE_N
         )
-        # iterate over K dimension
-        logits = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
-        for k in range(0, tl.cdiv(hidden_size, BLOCK_SIZE_K)):
-            hidden_ptrs = (
-                hidden_ptr
-                + (
-                    offs_am[:, None] * stride_hidden_m
-                    + offs_k[None, :] * stride_hidden_k
+        for n in range(0, num_pid_n):
+            offs_bn = offs_bn_base + n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
+
+            logits = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
+            for k in range(0, tl.cdiv(hidden_size, BLOCK_SIZE_K)):
+                hidden_ptrs = (
+                    hidden_ptr
+                    + (
+                        offs_am[:, None] * stride_hidden_m
+                        + offs_k[None, :] * stride_hidden_k
+                    )
+                    + k * BLOCK_SIZE_K * stride_hidden_k
                 )
-                + k * BLOCK_SIZE_K * stride_hidden_k
-            )
-            weight_ptrs = (
-                weight_ptr
-                + (
-                    offs_bn[:, None] * stride_weight_n
-                    + offs_k[None, :] * stride_weight_k
+                weight_ptrs = (
+                    weight_ptr
+                    + (
+                        offs_bn[:, None] * stride_weight_n
+                        + offs_k[None, :] * stride_weight_k
+                    )
+                    + k * BLOCK_SIZE_K * stride_weight_k
                 )
-                + k * BLOCK_SIZE_K * stride_weight_k
+                _hidden = tl.load(
+                    hidden_ptrs,
+                    mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K)
+                    & (offs_am[:, None] < num_tokens),
+                    other=0.0,
+                )
+                _weight = tl.load(
+                    weight_ptrs,
+                    mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K)
+                    & (offs_bn[:, None] < vocab_size),
+                    other=0.0,
+                )
+                logits = tl.dot(_hidden, _weight.trans(), logits)
+
+            logits *= rcp_temperature
+            _max_old = _max
+            m_pid_n = tl.max(logits, axis=1)
+            _max = tl.maximum(_max_old, m_pid_n)
+
+            exp_logits = tl.exp(logits - _max[:, None])
+            coeff = tl.exp(_max_old - _max)
+            _accu = coeff * _accu + tl.sum(exp_logits, axis=1)
+
+            _entropy_b = _entropy_b * coeff + tl.sum(logits * exp_logits, axis=1)
+
+            labels = tl.load(labels_ptr + offs_am, mask=offs_am < num_tokens).to(
+                tl.float32
             )
-            _hidden = tl.load(
-                hidden_ptrs,
-                mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K)
-                & (offs_am[:, None] < num_tokens),
-                other=0.0,
-            )
-            _weight = tl.load(
-                weight_ptrs,
-                mask=(offs_k[None, :] < hidden_size - k * BLOCK_SIZE_K)
-                & (offs_bn[:, None] < (min((pid_n + 1) * vocab_per_split, vocab_size))),
-                other=0.0,
-            )
+            label_mask = (offs_bn + rank * vocab_size)[None, :] == labels[:, None]
+            _logprobs += tl.sum(logits * label_mask, axis=1)
 
-            _weight_t = _weight.trans()
+        offs_max_m = offs_am
+        offs_max_n = task_n_idx
+        maximum_ptrs = max_ptr + offs_max_n * stride_max_n + offs_max_m * stride_max_m
+        tl.store(
+            maximum_ptrs,
+            _max,
+            mask=(offs_max_m < num_tokens) & (offs_max_n < NUM_BLOCKS_N),
+        )
 
-            # GEMM
-            logits = tl.dot(_hidden, _weight_t, logits)
+        accu_ptrs = accu_ptr + offs_max_n * stride_accu_n + offs_max_m * stride_accu_m
+        tl.store(accu_ptrs, _accu, mask=(offs_max_m < num_tokens))
 
-        # scale logits by temperature
-        logits *= rcp_temperature
+        entropy_b_ptrs = (
+            entropy_b_ptr
+            + offs_max_n * stride_entropy_b_n
+            + offs_max_m * stride_entropy_b_m
+        )
+        tl.store(entropy_b_ptrs, _entropy_b, mask=(offs_max_m < num_tokens))
 
-        # update global maximum
-        _max_old = _max
-        m_pid_n = tl.max(logits, axis=1)
-        _max = tl.maximum(_max_old, m_pid_n)
-
-        exp_logits = tl.exp(logits - _max[:, None])
-        coeff = tl.exp(_max_old - _max)
-        _accu = coeff * _accu + tl.sum(exp_logits, axis=1)
-
-        _entropy_b = _entropy_b * coeff + tl.sum(logits * exp_logits, axis=1)
-
-        label_mask = (offs_bn + rank * vocab_size)[None, :] == labels[:, None]
-        _logprobs += tl.sum(logits * label_mask, axis=1)
-
-    # store maximum
-    offs_max_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
-    offs_max_n = pid_n
-    maximum_ptrs = max_ptr + offs_max_n * stride_max_n + offs_max_m * stride_max_m
-    tl.store(
-        maximum_ptrs, _max, mask=(offs_max_m < num_tokens) & (offs_max_n < num_splits)
-    )
-
-    # store entropy
-    accu_ptrs = accu_ptr + offs_max_n * stride_accu_n + offs_max_m * stride_accu_m
-    tl.store(
-        accu_ptrs,
-        _accu,
-        mask=(offs_max_m < num_tokens) & (offs_max_n[None] < num_splits),
-    )
-    entropy_b_ptrs = (
-        entropy_b_ptr
-        + offs_max_n * stride_entropy_b_n
-        + offs_max_m * stride_entropy_b_m
-    )
-    tl.store(
-        entropy_b_ptrs,
-        _entropy_b,
-        mask=(offs_max_m < num_tokens) & (offs_max_n < num_splits),
-    )
-
-    # store logprobs
-    vocab_left_idx = pid_n * vocab_per_split + rank * vocab_size
-    vocab_right_idx = min((pid_n + 1) * vocab_per_split, vocab_size) + rank * vocab_size
-    mask = (labels >= vocab_left_idx) & (labels < vocab_right_idx)
-    mask &= offs_am < num_tokens
-    global_logprobs_ptrs = global_logprobs_ptr + offs_am * stride_global_logprobs
-    tl.store(global_logprobs_ptrs, _logprobs, mask=mask)
+        vocab_left_idx = task_n_idx * vocab_per_split + rank * vocab_size
+        vocab_right_idx = (
+            min((task_n_idx + 1) * vocab_per_split, vocab_size) + rank * vocab_size
+        )
+        mask = (
+            (labels >= vocab_left_idx)
+            & (labels < vocab_right_idx)
+            & (offs_am < num_tokens)
+        )
+        global_logprobs_ptrs = global_logprobs_ptr + offs_am * stride_global_logprobs
+        tl.store(global_logprobs_ptrs, _logprobs, mask=mask)
 
 
 @triton.autotune(
@@ -672,7 +669,8 @@ def efficient_entropy_forward(
     if _config._use_triton:
         # 1D kernel launch, then split the tile
         def mainloop_grid(meta):
-            return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * num_splits,)
+            # return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * num_splits,)
+            return (aicore_num,)
 
         efficient_entropy_kernel_general_mainloop[mainloop_grid](
             _rank,
@@ -700,6 +698,7 @@ def efficient_entropy_forward(
             _logprobs.stride(0),
             logprobs,
             1.0 / temperature,
+            aicore_num=aicore_num,
         )
     else:
         raise AssertionError("Triton is required for efficient entropy kernel")
@@ -2301,7 +2300,8 @@ def run_triton_fwd_mainloop(
     num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
 
     def mainloop_grid(meta):
-        return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * num_splits,)
+        # return (triton.cdiv(num_tokens, meta["BLOCK_SIZE_M"]) * num_splits,)
+        return (aicore_num,)
 
     efficient_entropy_kernel_general_mainloop[mainloop_grid](
         rank,
@@ -2329,11 +2329,11 @@ def run_triton_fwd_mainloop(
         _logprobs.stride(0),
         logprobs,
         1.0 / temperature,
+        aicore_num=aicore_num,
     )
 
 
 def run_epilogue_tp(num_tokens, vocab_size, _max, _max_backup, _accu, _entropy_b):
-    device = "npu"
     vocab_per_split = 1024
 
     num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
