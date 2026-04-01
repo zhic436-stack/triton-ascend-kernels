@@ -6,7 +6,7 @@ import os
 import pytest
 import torch
 
-from benchmark.utils import Benchmark
+from benchmark.utils3 import Benchmark
 from triton_ascend_kernels.loss.verl_linear_cross_entropy import linear_cross_entropy
 from triton_ascend_kernels.loss.verl_cross_entropy_kernels import (
     run_triton_fwd_mainloop,
