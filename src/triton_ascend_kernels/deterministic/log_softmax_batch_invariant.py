@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 # Copyright © 2026 Huawei Technologies Co., Ltd.
+# Copyright 2023-2024 SGLang Team
 import torch
 import triton
 import triton.language as tl

@@ -47,8 +47,11 @@ function run_tests()
 
         DIR_LIST=$(git diff --name-only HEAD "${BASE_BRANCH}" \
             | grep -E '^(benchmark|src|tests)/|^(build\.sh|pyproject\.toml)$' \
-            | xargs -r dirname \
-            | xargs -r -n1 basename \
+            | awk -F'/' '{
+                if ($1 == "src") print $3;
+                else if ($1 == "benchmark" || $1 == "tests") print $2;
+                else print $1;
+            }' \
             | sort -u)
 
         if [[ -z "${DIR_LIST}" ]]; then
