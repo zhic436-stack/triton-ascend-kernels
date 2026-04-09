@@ -1,4 +1,5 @@
 # Copyright © 2025 Huawei Technologies Co., Ltd.
+# Copyright (c) 2025, DeepLink
 # Copyright 2024 LinkedIn Corporation
 import os
 import random

@@ -1,5 +1,6 @@
 # Copyright © 2025 Huawei Technologies Co., Ltd.
 # Copyright (c) 2025, DeepLink.
+# Copyright (c) OpenMMLab. All rights reserved.
 # modify from: https://github.com/InternLM/lmdeploy/blob/v0.6.1/lmdeploy/pytorch/kernels/cuda/pagedattention.py
 import logging
 import torch

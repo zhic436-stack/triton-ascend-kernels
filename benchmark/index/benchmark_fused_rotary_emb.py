@@ -1,5 +1,6 @@
 # Copyright © 2025 Huawei Technologies Co., Ltd.
 # Copyright (c) 2025, DeepLink.
+# Copyright 2023-2024 Shanghai AI Laboratory.
 import pytest
 import torch
 from torch import nn

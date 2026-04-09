@@ -1,4 +1,5 @@
 # Copyright © 2025 Huawei Technologies Co., Ltd.
+# Copyright 2023-2024 SGLang Team
 import random
 import pytest
 import torch

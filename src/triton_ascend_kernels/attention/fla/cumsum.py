@@ -1,4 +1,5 @@
 # Copyright © 2025 Huawei Technologies Co., Ltd.
+# Copyright (c) 2025 sgl-project
 # Based on vLLM: https://github.com/vllm-project/vllm
 # Based on flash-linear-attention: https://github.com/fla-org/flash-linear-attention
 #
