@@ -20,11 +20,10 @@ README.md                                 # 本文档
 {算子任务编号}-{算子名称}/
 └── {TeamName}/                           # 团队提交目录（实际团队名）
     ├── docs/                             # 文档目录
-    │   ├── VerificationReport.xlsx       # 测试自验证报告
     │   └── design.md                     # 设计文档
-    ├── kernel/                           # Kernel实现
-    ├── tests/                            # 测试用例
-    └── README.md                         # 算子说明
+    ├── kernel/                           # 算子实现
+    ├── tests/                            # 测试脚本与用例
+    └── README.md                         # 算子文档
 ```
 
 ## 任务列表
@@ -45,11 +44,11 @@ README.md                                 # 本文档
 ### 4. 开发算子
 按照目录结构要求开发算子：
 - `docs/`：文档
-- `kernel/`：Kernel 实现
-- `tests/`：测试用例
+- `kernel/`：算子实现
+- `tests/`：测试脚本与用例
 
 ### 4. 提交作品
-完成开发后，提交 Pull Request 到任务书对应仓。
+完成开发后，提交 Pull Request 到任务对应目录，测试报告单独提交到小助手。
 
 ## 提交规范
 
@@ -66,5 +65,3 @@ README.md                                 # 本文档
 
 ## 联系方式
 - **Issue 反馈**：https://gitcode.com/Ascend/triton-ascend/issues
-
-
