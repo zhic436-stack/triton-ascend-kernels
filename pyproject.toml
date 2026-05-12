@@ -52,7 +52,7 @@ package-dir = {"" = "src"}
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests", "benchmark"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 python_files = ["test_*.py", "benchmark_*.py"]
 addopts = ["-sv"]
 filterwarnings = [

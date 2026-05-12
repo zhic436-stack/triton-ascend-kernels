@@ -1,11 +1,11 @@
 # Copyright(c) 2025 Huawei Technologies Co.; Ltd.
-import os
 import glob
-import torch_npu
-import pandas as pd
-
-from typing import Callable, Any
+import os
 from enum import Enum
+from typing import Any, Callable
+
+import pandas as pd
+import torch_npu
 
 
 class OpType(Enum):
