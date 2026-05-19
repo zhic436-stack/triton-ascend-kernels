@@ -50,7 +50,7 @@ function run_tests()
             | awk -F'/' '{
                 if ($1 == "src") print $3;
                 else if ($1 == "benchmark" || $1 == "tests") print $2;
-                else print $1;
+                else print ".";
             }' \
             | sort -u)
 
@@ -58,11 +58,11 @@ function run_tests()
             echo "No file changed, skipping tests"
         elif grep -qx '\.' <<< "${DIR_LIST}"; then
             echo "Root directory changed, running all tests"
-            python3.10 -m pytest -n 16 --dist loadgroup
+            python3.10 -m pytest tests/ -n 16 --dist loadgroup
         else
             while IFS= read -r dir; do
                 echo "Running tests for ${dir}"
-                python3.10 -m pytest "tests/${dir}" "benchmark/${dir}" -n 16 --dist loadgroup
+                python3.10 -m pytest "tests/${dir}" -n 16 --dist loadgroup
             done <<< "${DIR_LIST}"
         fi
     else

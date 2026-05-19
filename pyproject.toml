@@ -22,8 +22,8 @@ classifiers = [
 ]
 dependencies = [
   "triton-ascend==3.2.0",
-  "torch==2.6.0", # to be deleted
-  "torch_npu==2.6.0post3", # to be deleted
+  "torch==2.7.1", # to be deleted
+  "torch_npu==2.7.1post2", # to be deleted
   "pybind11", # to be deleted
 ]
 
