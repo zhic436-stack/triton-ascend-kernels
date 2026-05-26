@@ -10,10 +10,6 @@ import torch_npu
 import triton.language as tl
 
 
-# =============================================================================
-# Kernel实现
-# =============================================================================
-
 @triton.autotune(
     configs=[
         # 配置1: 大矩阵高性能
@@ -55,6 +51,7 @@ import triton.language as tl
     key=['M', 'N', 'K'],
 )
 
+
 @triton.jit
 def matmul_kernel(
     # 数据指针
@@ -74,9 +71,7 @@ def matmul_kernel(
     # L2优化分组大小
     GROUP_SIZE_M: tl.constexpr,
 ):
-    # -------------------------------------------------------------------------
     # 1. 计算程序ID (Grouped Ordering)
-    # -------------------------------------------------------------------------
     pid = tl.program_id(axis=0)
     num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
     num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
@@ -91,9 +86,7 @@ def matmul_kernel(
     pid_m = first_pid_m + (pid % group_size_m)
     pid_n = (pid % num_pid_in_group) // group_size_m
     
-    # -------------------------------------------------------------------------
     # 2. 初始化指针
-    # -------------------------------------------------------------------------
     # 计算当前Block的偏移量
     # 使用% M/% N边界保护，防止BLOCK_SIZE>矩阵大小时越界访问
     offs_am = (pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)) % M
@@ -104,14 +97,10 @@ def matmul_kernel(
     a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
     
-    # -------------------------------------------------------------------------
     # 3. 初始化累加器 (FP32)
-    # -------------------------------------------------------------------------
     accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
     
-    # -------------------------------------------------------------------------
     # 4. K维度分块循环
-    # -------------------------------------------------------------------------
     for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
         # 计算当前K块的边界掩码
         k_mask = offs_k[None, :] < K - k * BLOCK_SIZE_K
@@ -126,10 +115,8 @@ def matmul_kernel(
         # 前进到下一个K块
         a_ptrs += BLOCK_SIZE_K * stride_ak
         b_ptrs += BLOCK_SIZE_K * stride_bk
-    
-    # -------------------------------------------------------------------------
+
     # 5. 结果存储 (FP32 -> FP16)
-    # -------------------------------------------------------------------------
     c = accumulator.to(tl.float16)
     
     # 计算C矩阵的指针
@@ -143,9 +130,6 @@ def matmul_kernel(
     # 存储结果
     tl.store(c_ptrs, c, mask=c_mask)
 
-# =============================================================================
-# Python封装接口
-# =============================================================================
 
 def matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     # 输入校验

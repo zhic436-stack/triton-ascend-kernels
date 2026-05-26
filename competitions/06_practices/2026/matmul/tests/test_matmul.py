@@ -3,6 +3,7 @@ import triton
 import torch_npu
 from kernel.matmul import matmul
 
+
 def test_matmul(test_cases):
     """基础功能测试"""
     print("\n" + "=" * 60)
