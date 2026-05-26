@@ -8,7 +8,15 @@
 └── 2026-Spring                           # 2026年春季任务归档
     ├── JiNan/                            # 济南区域任务归档
     │   └── {community_account}/          # 开发者GitCode用户ID
-    └── ShangHai/                         # 上海区域任务归档
+    │       ├─── file-1                   # 任务相关文件
+    │       ├─── ……                       # 任务相关文件
+    │       └─── file-n                   # 任务相关文件
+    ├── ShangHai/                         # 上海区域任务归档
+    │   └── {community_account}/          # 开发者GitCode用户ID
+    │       ├─── file-1                   # 任务相关文件
+    │       ├─── ……                       # 任务相关文件
+    │       └─── file-n                   # 任务相关文件
+    └── Other region/                     # 其他区域任务归档
 resources                                 # 图片等资源
 README.md                                 # 本文档
 ```
@@ -40,6 +48,7 @@ README.md                                 # 本文档
 2. 确保代码符合贡献要求
 
 #### 三、提交 Pull Request
+> 提交要求：PR的标题需要使用“【{年份}{季度}淬火行动{地域}】：任务名称”的形式，如：“【2026春季淬火行动济南】：任务名称1”。
 1. 代码验证通过后，提交 PR 到 triton-ascend-kernels 项目，提交时使用的邮箱需要与签署 CLA 时使用的邮箱一致；
 ```
 # 设置邮箱和用户名
@@ -75,6 +84,9 @@ git rebase -i <本次所有 commit 的中的第一个 commit id>
 
 2. 测试通过：PR 将分配给 Committer 进行审查，您可以在PR评论区通过@committer_gitcode_id提醒 Committer 进行审查，然后及时关注审查意见并进行相应调整。
 ![commiter.png](./resources/images/commiter.png)
+
+3. 可以通过检查选项卡查看流水执行的结果和详细信息。
+![check-sheet.png](./resources/images/check-sheet.png)
 
 #### 五、代码合入
 PR 审查通过后，代码将合入项目主线。
