@@ -31,10 +31,6 @@ def mse_loss_kernel_mean(
     pid = tl.program_id(axis=0)
     num_programs = tl.num_programs(axis=0)  # programs实例数量
 
-    if pid == 0:
-        tl.store(output_ptr, 0.0)
-    tl.debug_barrier()
-
     block_sum = 0.0
     num_blocks = tl.cdiv(N, BLOCK_SIZE)  # 总共有多少个BLOCK_SIZE的块
 
@@ -62,10 +58,6 @@ def mse_loss_kernel_sum(
 ):
     pid = tl.program_id(axis=0)
     num_programs = tl.num_programs(axis=0)  # programs实例数量
-
-    if pid == 0:
-        tl.store(output_ptr, 0.0)
-    tl.debug_barrier()
 
     block_sum = 0.0
     num_blocks = tl.cdiv(N, BLOCK_SIZE)  # 总共有多少个BLOCK_SIZE的块
@@ -138,11 +130,11 @@ def mse_loss(x: torch.Tensor, y: torch.Tensor, reduction: str = "mean"):
         mse_loss_kernel_none[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.reshape(original_shape)
     elif reduction == "sum":
-        output = torch.empty(1, device=x.device, dtype=torch.float32)
+        output = torch.zeros(1, device=x.device, dtype=torch.float32)
         mse_loss_kernel_sum[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.to(x.dtype).squeeze()
     elif reduction == "mean":
-        output = torch.empty(1, device=x.device, dtype=torch.float32)
+        output = torch.zeros(1, device=x.device, dtype=torch.float32)
         mse_loss_kernel_mean[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.to(x.dtype).squeeze()
     else:
