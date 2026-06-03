@@ -52,12 +52,18 @@ def main():
     logging.info(f"Device: {DEVICE}")
 
     if len(sys.argv) < 3:
-        logging.error("Usage: python3 test_benchmark_mse_loss_OneShape.py <shape> <backend>")
-        logging.error("  <shape>: Shape of input tensors, e.g., '2**20', '(2**10, 2**6)', '(1024, 64)'")
+        logging.error(
+            "Usage: python3 test_benchmark_mse_loss_OneShape.py <shape> <backend>"
+        )
+        logging.error(
+            "  <shape>: Shape of input tensors, e.g., '2**20', '(2**10, 2**6)', '(1024, 64)'"
+        )
         logging.error("  <backend>: Execution backend, 'triton' or 'torch'")
         logging.error("Examples:")
         logging.error("  python3 test_benchmark_mse_loss_OneShape.py '2**20' triton")
-        logging.error("  python3 test_benchmark_mse_loss_OneShape.py '(1024, 64)' torch")
+        logging.error(
+            "  python3 test_benchmark_mse_loss_OneShape.py '(1024, 64)' torch"
+        )
         sys.exit(1)
 
     shape_str = sys.argv[1]
