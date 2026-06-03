@@ -5,6 +5,7 @@ PROJECT_DIR=$(dirname "$0")
 cd "${PROJECT_DIR}"
 
 CI_MODE=false
+BENCHMARK_MODE=false
 
 function init_env()
 {
@@ -46,10 +47,10 @@ function run_tests()
         fi
 
         DIR_LIST=$(git diff --name-only HEAD "${BASE_BRANCH}" \
-            | grep -E '^(benchmark|src|tests)/|^(build\.sh|pyproject\.toml)$' \
+            | grep -E '^(src|tests)/|^(build\.sh|pyproject\.toml)$' \
             | awk -F'/' '{
                 if ($1 == "src") print $3;
-                else if ($1 == "benchmark" || $1 == "tests") print $2;
+                else if ($1 == "tests") print $2;
                 else print ".";
             }' \
             | sort -u)
@@ -70,6 +71,13 @@ function run_tests()
     fi
 }
 
+function run_benchmarks()
+{
+    if [[ "${CI_MODE}" == true ]]; then
+        python3.10 -m pytest benchmark/ -n 16 --dist loadgroup
+    fi
+}
+
 function clean_up()
 {
     rm -rf dist/
@@ -79,14 +87,15 @@ function clean_up()
 
 function show_usage()
 {
-    echo "Usage: $0 <command> [-ci]"
+    echo "Usage: $0 <command> [-ci] [-benchmark]"
     echo ""
     echo "Options:"
-    echo "  -ci      CI mode: uninstall triton_ascend if installed during init"
+    echo "  -ci         CI mode: uninstall triton_ascend if installed during init"
+    echo "  -benchmark  Run full benchmark tests (CI mode only)"
     echo ""
     echo "Commands:"
-    echo "  build    Initialize environment, clean up, and build package"
-    echo "  test     Initialize environment and run tests"
+    echo "  build       Initialize environment, clean up, and build package"
+    echo "  test        Initialize environment and run tests"
     echo ""
 }
 
@@ -100,6 +109,9 @@ function do_test()
 {
     init_env
     run_tests
+    if [[ "${BENCHMARK_MODE}" == true ]]; then
+        run_benchmarks
+    fi
 }
 
 function main()
@@ -118,6 +130,10 @@ function main()
         case "$1" in
             -ci)
                 CI_MODE=true
+                shift
+                ;;
+            -benchmark)
+                BENCHMARK_MODE=true
                 shift
                 ;;
             *)
