@@ -43,7 +43,6 @@ def test_mse_loss_with_shape(shape, dtype):
         atol = 1e-5
 
     reductions = ["none", "mean", "sum"]
-    # reductions = ["mean"]
 
     passed = 0
     failed = 0

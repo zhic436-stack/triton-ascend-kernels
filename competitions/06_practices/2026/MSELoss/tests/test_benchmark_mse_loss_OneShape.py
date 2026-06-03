@@ -19,7 +19,7 @@ def test_mse_loss_with_shape(shape, dtype, backend):
     x = torch.rand(shape, device=DEVICE, dtype=dtype) * 2 - 1
     y = torch.rand(shape, device=DEVICE, dtype=dtype) * 2 - 1
 
-    # reductions = ["none", "mean", "sum"]
+    # "none", "mean", "sum"
     reductions = ["mean"]
     for reduction in reductions:
         logging.info(f"--- Test reduction='{reduction}' ---")

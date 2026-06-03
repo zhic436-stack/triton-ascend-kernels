@@ -66,7 +66,7 @@ def benchmark(size, provider):
     )
 )
 def benchmark_bandwidth(size, provider):
-    ms, gbps = benchmark(size, provider)
+    _, gbps = benchmark(size, provider)
     return gbps
 
 
@@ -85,7 +85,7 @@ def benchmark_bandwidth(size, provider):
     )
 )
 def benchmark_time(size, provider):
-    ms, gbps = benchmark(size, provider)
+    ms, _ = benchmark(size, provider)
     return ms
 
 
