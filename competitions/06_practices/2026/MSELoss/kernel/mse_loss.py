@@ -25,21 +25,31 @@ def mse_loss_kernel_mean(
     x_ptr,
     y_ptr,
     output_ptr,
-    N,
-    BLOCK_SIZE: tl.constexpr,
+    N: tl.constexpr,  # 元素数量总数
+    BLOCK_SIZE: tl.constexpr,  # 每个programs中，每个循环计算的元素数量
 ):
     pid = tl.program_id(axis=0)
-    block_start = pid * BLOCK_SIZE
-    offsets = block_start + tl.arange(0, BLOCK_SIZE)
-    mask = offsets < N
+    num_programs = tl.num_programs(axis=0)  # programs实例数量
 
-    x = tl.load(x_ptr + offsets, mask=mask).to(tl.float32)
-    y = tl.load(y_ptr + offsets, mask=mask).to(tl.float32)
+    if pid == 0:
+        tl.store(output_ptr, 0.0)
+    tl.debug_barrier()
 
-    sqr_diff = (x - y) * (x - y)
-    block_sum = tl.sum(sqr_diff) / N
+    block_sum = 0.0
+    num_blocks = tl.cdiv(N, BLOCK_SIZE)  # 总共有多少个BLOCK_SIZE的块
 
-    tl.atomic_add(output_ptr, block_sum)
+    for block_id in range(pid, num_blocks, num_programs):
+        block_start = block_id * BLOCK_SIZE
+        offsets = block_start + tl.arange(0, BLOCK_SIZE)
+        mask = offsets < N  # 确保尾块不超出范围
+
+        x = tl.load(x_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+        y = tl.load(y_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+
+        sqr_diff = (x - y) * (x - y)
+        block_sum += tl.sum(sqr_diff)
+
+    tl.atomic_add(output_ptr, block_sum / N)
 
 
 @triton.jit
@@ -47,19 +57,29 @@ def mse_loss_kernel_sum(
     x_ptr,
     y_ptr,
     output_ptr,
-    N,
-    BLOCK_SIZE: tl.constexpr,
+    N: tl.constexpr,  # 元素数量总数
+    BLOCK_SIZE: tl.constexpr,  # 每个programs中，每个循环计算的元素数量
 ):
     pid = tl.program_id(axis=0)
-    block_start = pid * BLOCK_SIZE
-    offsets = block_start + tl.arange(0, BLOCK_SIZE)
-    mask = offsets < N
+    num_programs = tl.num_programs(axis=0)  # programs实例数量
 
-    x = tl.load(x_ptr + offsets, mask=mask).to(tl.float32)
-    y = tl.load(y_ptr + offsets, mask=mask).to(tl.float32)
+    if pid == 0:
+        tl.store(output_ptr, 0.0)
+    tl.debug_barrier()
 
-    sqr_diff = (x - y) * (x - y)
-    block_sum = tl.sum(sqr_diff)
+    block_sum = 0.0
+    num_blocks = tl.cdiv(N, BLOCK_SIZE)  # 总共有多少个BLOCK_SIZE的块
+
+    for block_id in range(pid, num_blocks, num_programs):
+        block_start = block_id * BLOCK_SIZE
+        offsets = block_start + tl.arange(0, BLOCK_SIZE)
+        mask = offsets < N  # 确保尾块不超出范围
+
+        x = tl.load(x_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+        y = tl.load(y_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+
+        sqr_diff = (x - y) * (x - y)
+        block_sum += tl.sum(sqr_diff)
 
     tl.atomic_add(output_ptr, block_sum)
 
@@ -69,20 +89,24 @@ def mse_loss_kernel_none(
     x_ptr,
     y_ptr,
     output_ptr,
-    N,
-    BLOCK_SIZE: tl.constexpr,
+    N: tl.constexpr,  # 元素数量总数
+    BLOCK_SIZE: tl.constexpr,  # 每个programs中，每个循环计算的元素数量
 ):
     pid = tl.program_id(axis=0)
-    block_start = pid * BLOCK_SIZE
-    offsets = block_start + tl.arange(0, BLOCK_SIZE)
-    mask = offsets < N
+    num_programs = tl.num_programs(axis=0)  # programs实例数量
 
-    x = tl.load(x_ptr + offsets, mask=mask).to(tl.float32)
-    y = tl.load(y_ptr + offsets, mask=mask).to(tl.float32)
+    num_blocks = tl.cdiv(N, BLOCK_SIZE)  # 总共有多少个BLOCK_SIZE的块
 
-    sqr_diff = (x - y) * (x - y)
+    for block_id in range(pid, num_blocks, num_programs):
+        block_start = block_id * BLOCK_SIZE
+        offsets = block_start + tl.arange(0, BLOCK_SIZE)
+        mask = offsets < N  # 确保尾块不超出范围
 
-    tl.store(output_ptr + offsets, sqr_diff, mask=mask)
+        x = tl.load(x_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+        y = tl.load(y_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+
+        sqr_diff = (x - y) * (x - y)
+        tl.store(output_ptr + offsets, sqr_diff, mask=mask)
 
 
 def mse_loss(x: torch.Tensor, y: torch.Tensor, reduction: str = "mean"):
@@ -91,22 +115,37 @@ def mse_loss(x: torch.Tensor, y: torch.Tensor, reduction: str = "mean"):
     y_1d = y.reshape(-1)
     N = x_1d.numel()
 
-    BLOCK_SIZE = min(2048, triton.next_power_of_2(N))
-    grid = (triton.cdiv(N, BLOCK_SIZE),)
+    num_vector_cores = triton.runtime.driver.active.utils.get_device_properties("npu")[
+        "num_vectorcore"
+    ]
+    grid = (num_vector_cores,)
+    # 按UB为192KB，15%公共消耗，按照160*1024B计算参数空间，在一个program中，每个参数（x、y参数）可存储160*1024/4/2=20480个float32
+    if N <= 2**10:
+        BLOCK_SIZE = 512
+    elif N <= 2**14:
+        BLOCK_SIZE = 1024
+    elif N <= 2**17:
+        BLOCK_SIZE = 2048
+    elif N <= 2**20:
+        BLOCK_SIZE = 4096
+    elif N <= 2**24:
+        BLOCK_SIZE = 8192
+    else:
+        BLOCK_SIZE = 8192
 
     if reduction == "none":
         output = torch.empty_like(x_1d)
-        mse_loss_kernel_none[grid](x_1d, y_1d, output, N, BLOCK_SIZE=BLOCK_SIZE)
+        mse_loss_kernel_none[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.reshape(original_shape)
     elif reduction == "sum":
-        output = torch.zeros(1, device=x.device, dtype=torch.float32)
-        mse_loss_kernel_sum[grid](x_1d, y_1d, output, N, BLOCK_SIZE=BLOCK_SIZE)
+        output = torch.empty(1, device=x.device, dtype=torch.float32)
+        mse_loss_kernel_sum[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.to(x.dtype).squeeze()
     elif reduction == "mean":
-        output = torch.zeros(1, device=x.device, dtype=torch.float32)
-        mse_loss_kernel_mean[grid](x_1d, y_1d, output, N, BLOCK_SIZE=BLOCK_SIZE)
+        output = torch.empty(1, device=x.device, dtype=torch.float32)
+        mse_loss_kernel_mean[grid](x_1d, y_1d, output, N, BLOCK_SIZE)
         return output.to(x.dtype).squeeze()
-
-    raise ValueError(
-        f"Invalid reduction mode: {reduction}. Must be 'none', 'mean', or 'sum'."
-    )
+    else:
+        raise ValueError(
+            f"Invalid reduction mode: {reduction}. Must be 'none', 'mean', or 'sum'."
+        )
