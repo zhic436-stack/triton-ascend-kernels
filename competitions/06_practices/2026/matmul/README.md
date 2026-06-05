@@ -160,4 +160,3 @@ b = torch.randn(K, N, device='npu', dtype=torch.float16)
 c = matmul(a, b)
 print(c.shape)  # torch.Size([4096, 4096])
 ```
-

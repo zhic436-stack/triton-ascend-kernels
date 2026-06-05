@@ -48,17 +48,25 @@ def batch_test_matmul(test_cases, vision="triton"):
 
 def benchmark(a, b, provider="triton"):
     if provider == "triton":
+
         def fn():
             return matmul(a, b)
+
     elif provider == "torch_opt_v1":
+
         def fn():
             return matmul_opt_v1(a, b)
+
     elif provider == "torch_opt_v2":
+
         def fn():
             return matmul_opt_v2(a, b)
+
     elif provider == "torch":
+
         def fn():
             return torch.matmul(a, b)
+
     else:
         raise ValueError(f"Unknown provider: {provider}")
     # 预热
