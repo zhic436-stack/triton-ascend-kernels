@@ -27,8 +27,8 @@ def batch_test_matmul(test_cases, vision="triton"):
 
     for M, K, N in test_cases:
         # 生成随机数据
-        a = torch.randn(M, K, device='npu', dtype=torch.float16)
-        b = torch.randn(K, N, device='npu', dtype=torch.float16)
+        a = torch.randn(M, K, device="npu", dtype=torch.float16)
+        b = torch.randn(K, N, device="npu", dtype=torch.float16)
 
         # PyTorch参考
         c_torch = torch.matmul(a, b)
@@ -41,7 +41,9 @@ def batch_test_matmul(test_cases, vision="triton"):
         mean_diff = torch.mean(torch.abs(c_triton - c_torch)).item()
 
         status = "✓" if max_diff < 1.0 else "✗"
-        print(f"M={M:4d} K={K:4d} N={N:4d} | max_diff={max_diff:.6f} mean={mean_diff:.6f} {status}")
+        print(
+            f"M={M:4d} K={K:4d} N={N:4d} | max_diff={max_diff:.6f} mean={mean_diff:.6f} {status}"
+        )
 
 
 def benchmark(a, b, provider="triton"):
@@ -80,8 +82,8 @@ def batch_benchmark(test_cases, vision="triton"):
     for M, K, N in test_cases:
         print(f"性能基准测试: M={M}, K={K}, N={N}")
         # 生成数据
-        a = torch.randn(M, K, device='npu', dtype=torch.float16)
-        b = torch.randn(K, N, device='npu', dtype=torch.float16)
+        a = torch.randn(M, K, device="npu", dtype=torch.float16)
+        b = torch.randn(K, N, device="npu", dtype=torch.float16)
 
         # 计算TFLOPS
         flops = 2 * M * N * K  # 每次乘加2个FLOP
