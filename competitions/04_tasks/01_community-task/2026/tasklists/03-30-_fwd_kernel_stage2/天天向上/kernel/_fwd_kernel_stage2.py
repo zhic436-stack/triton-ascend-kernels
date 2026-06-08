@@ -6,7 +6,7 @@ import triton.language as tl
 @triton.jit
 def _fwd_kernel_stage2_1d(
     Mid_O,
-    o,
+    Out,
     lse,
     B_Seqlen,
     stride_mid_ob,
@@ -59,7 +59,7 @@ def _fwd_kernel_stage2_1d(
             e_max = n_e_max
 
     tl.store(
-        o + cur_batch * stride_obs + cur_head * stride_oh + offs_d,
+        Out + cur_batch * stride_obs + cur_head * stride_oh + offs_d,
         acc / e_sum,
         mask=mask_d,
     )

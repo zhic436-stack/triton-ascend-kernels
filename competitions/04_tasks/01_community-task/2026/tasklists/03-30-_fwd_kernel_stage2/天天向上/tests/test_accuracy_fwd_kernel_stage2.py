@@ -10,7 +10,7 @@ sys.path.append("..")
 from kernel._fwd_kernel_stage2 import launch_fwd_kernel_stage2
 
 
-def fwd_kernel_stage2_ref(Mid_O, o, lse, B_Seqlen, batch, num_heads,
+def fwd_kernel_stage2_ref(Mid_O, Out, lse, B_Seqlen, batch, num_heads,
                            NUM_KV_SPLITS, Lv, stride_mid_ob, stride_mid_oh,
                            stride_mid_os, stride_obs, stride_oh, stride_lse_bs):
     device = Mid_O.device
@@ -45,10 +45,10 @@ def fwd_kernel_stage2_ref(Mid_O, o, lse, B_Seqlen, batch, num_heads,
                     e_max = n_e_max
 
             o_offs = cur_batch * stride_obs + cur_head * stride_oh
-            o[o_offs:o_offs + Lv] = (acc / e_sum).to(o.dtype)
+            Out[o_offs:o_offs + Lv] = (acc / e_sum).to(Out.dtype)
             lse[cur_batch * stride_lse_bs + cur_head] = (e_max + torch.log(e_sum)).to(lse.dtype)
 
-    return o, lse
+    return Out, lse
 
 
 test_cases = [
@@ -70,7 +70,7 @@ def test_accuracy(batch, num_heads, NUM_KV_SPLITS, Lv, dtype):
         BLOCK_DV *= 2
 
     Mid_O = torch.randn(batch * num_heads * NUM_KV_SPLITS * (Lv + 1), dtype=dtype, device=device)
-    o = torch.zeros(batch * num_heads * Lv, dtype=dtype, device=device)
+    Out = torch.zeros(batch * num_heads * Lv, dtype=dtype, device=device)
     lse = torch.zeros(batch * num_heads, dtype=dtype, device=device)
     B_Seqlen = torch.randint(1, 128, (batch,), dtype=torch.int32, device=device)
 
@@ -82,14 +82,14 @@ def test_accuracy(batch, num_heads, NUM_KV_SPLITS, Lv, dtype):
     stride_lse_bs = num_heads
 
     ref_o, ref_lse = fwd_kernel_stage2_ref(
-        Mid_O, o.clone(), lse.clone(), B_Seqlen, batch, num_heads,
+        Mid_O, Out.clone(), lse.clone(), B_Seqlen, batch, num_heads,
         NUM_KV_SPLITS, Lv, stride_mid_ob, stride_mid_oh,
         stride_mid_os, stride_obs, stride_oh, stride_lse_bs
     )
 
     input_dict = {
         "Mid_O": Mid_O,
-        "o": o,
+        "Out": Out,
         "lse": lse,
         "B_Seqlen": B_Seqlen,
         "stride_mid_ob": stride_mid_ob,
@@ -106,7 +106,7 @@ def test_accuracy(batch, num_heads, NUM_KV_SPLITS, Lv, dtype):
     }
     launch_fwd_kernel_stage2(input_dict)
 
-    torch.testing.assert_close(o, ref_o, rtol=1e-3, atol=1e-3)
+    torch.testing.assert_close(Out, ref_o, rtol=1e-3, atol=1e-3)
     torch.testing.assert_close(lse, ref_lse, rtol=1e-3, atol=1e-3)
 
 

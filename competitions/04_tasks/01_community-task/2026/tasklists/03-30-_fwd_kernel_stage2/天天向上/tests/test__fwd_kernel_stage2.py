@@ -21,7 +21,7 @@ from test_common import (
 @triton.jit
 def _fwd_kernel_stage2_1d(
     Mid_O,
-    o,
+    Out,
     lse,
     B_Seqlen,
     stride_mid_ob,
@@ -74,7 +74,7 @@ def _fwd_kernel_stage2_1d(
             e_max = n_e_max
 
     tl.store(
-        o + cur_batch * stride_obs + cur_head * stride_oh + offs_d,
+        Out + cur_batch * stride_obs + cur_head * stride_oh + offs_d,
         acc / e_sum,
         mask=mask_d,
     )
@@ -109,6 +109,9 @@ def test_context_fwd_kernel(ptfile_path):
 
     input_data = convert_tensor_with_device_type(data["input_data"], device_type="npu")
 
+    if "o" in input_data:
+        input_data["Out"] = input_data.pop("o")
+
     batch = data["grid"][0]
     num_heads = data["grid"][1]
     input_data["NUM_HEADS"] = num_heads
@@ -116,8 +119,12 @@ def test_context_fwd_kernel(ptfile_path):
 
     fn_triton(data, input_data)
 
+    gpu_output = data["gpu_output"]
+    if "o" in gpu_output:
+        gpu_output["Out"] = gpu_output.pop("o")
+
     try:
-        compare_data_precision(data["gpu_output"], input_data, device_type="cpu")
+        compare_data_precision(gpu_output, input_data, device_type="cpu")
         print("pass")
     except ValueError as e:
         pytest.fail(f"The testcase failed")
@@ -133,6 +140,9 @@ def test_perf(ptfile_path):
         pytest.fail(f"load file {ptfile_path} failed: {str(e)}")
 
     input_data = convert_tensor_with_device_type(data["input_data"], device_type="npu")
+
+    if "o" in input_data:
+        input_data["Out"] = input_data.pop("o")
 
     batch = data["grid"][0]
     num_heads = data["grid"][1]
