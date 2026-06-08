@@ -60,8 +60,8 @@ test_cases = [
 params = []
 for Dtype in [torch.float32, torch.float16]:
     for test in test_cases:
-        batch, num_heads, NUM_KV_SPLITS, Lv = test
-        test_id = f"B{batch}-H{num_heads}-S{NUM_KV_SPLITS}-Lv{Lv}-{Dtype}".replace(
+        _batch, _num_heads, _NUM_KV_SPLITS, _Lv = test
+        test_id = f"B{_batch}-H{_num_heads}-S{_NUM_KV_SPLITS}-Lv{_Lv}-{Dtype}".replace(
             "torch.", ""
         )
         params.append(pytest.param(*test, Dtype, id=test_id))
