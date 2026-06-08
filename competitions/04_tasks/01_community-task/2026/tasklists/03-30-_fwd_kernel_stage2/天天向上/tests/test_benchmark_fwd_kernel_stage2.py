@@ -10,9 +10,22 @@ from utils import Benchmark, OpType
 from kernel._fwd_kernel_stage2 import launch_fwd_kernel_stage2
 
 
-def fwd_kernel_stage2_ref(Mid_O, Out, lse, B_Seqlen, batch, num_heads,
-                           NUM_KV_SPLITS, Lv, stride_mid_ob, stride_mid_oh,
-                           stride_mid_os, stride_obs, stride_oh, stride_lse_bs):
+def fwd_kernel_stage2_ref(
+    Mid_O,
+    Out,
+    lse,
+    B_Seqlen,
+    batch,
+    num_heads,
+    NUM_KV_SPLITS,
+    Lv,
+    stride_mid_ob,
+    stride_mid_oh,
+    stride_mid_os,
+    stride_obs,
+    stride_oh,
+    stride_lse_bs,
+):
     device = Mid_O.device
     Mid_O_f = Mid_O.float()
 
@@ -32,7 +45,7 @@ def fwd_kernel_stage2_ref(Mid_O, Out, lse, B_Seqlen, batch, num_heads,
 
                 if split_kv_end > split_kv_start:
                     offs_v = base_offs + split_kv_id * stride_mid_os
-                    tv = Mid_O_f[offs_v:offs_v + Lv]
+                    tv = Mid_O_f[offs_v : offs_v + Lv]
                     offs_logic = base_offs + Lv + split_kv_id * stride_mid_os
                     tlogic = Mid_O_f[offs_logic]
 
@@ -45,8 +58,10 @@ def fwd_kernel_stage2_ref(Mid_O, Out, lse, B_Seqlen, batch, num_heads,
                     e_max = n_e_max
 
             o_offs = cur_batch * stride_obs + cur_head * stride_oh
-            Out[o_offs:o_offs + Lv] = (acc / e_sum).to(Out.dtype)
-            lse[cur_batch * stride_lse_bs + cur_head] = (e_max + torch.log(e_sum)).to(lse.dtype)
+            Out[o_offs : o_offs + Lv] = (acc / e_sum).to(Out.dtype)
+            lse[cur_batch * stride_lse_bs + cur_head] = (e_max + torch.log(e_sum)).to(
+                lse.dtype
+            )
 
     return Out, lse
 
@@ -86,17 +101,29 @@ def test_benchmark_fwd_kernel_stage2(
     stride_obs = num_heads * stride_oh
     stride_lse_bs = num_heads
 
-    Mid_O = torch.randn(batch * num_heads * NUM_KV_SPLITS * (Lv + 1), dtype=dtype, device=device)
+    Mid_O = torch.randn(
+        batch * num_heads * NUM_KV_SPLITS * (Lv + 1), dtype=dtype, device=device
+    )
     Out = torch.zeros(batch * num_heads * Lv, dtype=dtype, device=device)
     lse = torch.zeros(batch * num_heads, dtype=dtype, device=device)
     B_Seqlen = torch.randint(1, 128, (batch,), dtype=torch.int32, device=device)
 
     def torch_op():
         _, _ = fwd_kernel_stage2_ref(
-            Mid_O.clone(), Out.clone(), lse.clone(), B_Seqlen.clone(),
-            batch, num_heads, NUM_KV_SPLITS, Lv,
-            stride_mid_ob, stride_mid_oh, stride_mid_os,
-            stride_obs, stride_oh, stride_lse_bs
+            Mid_O.clone(),
+            Out.clone(),
+            lse.clone(),
+            B_Seqlen.clone(),
+            batch,
+            num_heads,
+            NUM_KV_SPLITS,
+            Lv,
+            stride_mid_ob,
+            stride_mid_oh,
+            stride_mid_os,
+            stride_obs,
+            stride_oh,
+            stride_lse_bs,
         )
 
     def triton_op():
