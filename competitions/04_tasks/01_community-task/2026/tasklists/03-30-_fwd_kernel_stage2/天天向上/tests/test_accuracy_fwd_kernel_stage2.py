@@ -45,7 +45,8 @@ def fwd_kernel_stage2_ref(
 
                 if split_kv_end > split_kv_start:
                     offs_v = base_offs + split_kv_id * stride_mid_os
-                    tv = Mid_O_f[offs_v: offs_v + Lv]
+                    end_v = offs_v + Lv
+                    tv = Mid_O_f[offs_v:end_v]
                     offs_logic = base_offs + Lv + split_kv_id * stride_mid_os
                     tlogic = Mid_O_f[offs_logic]
 
@@ -58,7 +59,8 @@ def fwd_kernel_stage2_ref(
                     e_max = n_e_max
 
             o_offs = cur_batch * stride_obs + cur_head * stride_oh
-            Out[o_offs: o_offs + Lv] = (acc / e_sum).to(Out.dtype)
+            o_end = o_offs + Lv
+            Out[o_offs:o_end] = (acc / e_sum).to(Out.dtype)
             lse[cur_batch * stride_lse_bs + cur_head] = (e_max + torch.log(e_sum)).to(
                 lse.dtype
             )
