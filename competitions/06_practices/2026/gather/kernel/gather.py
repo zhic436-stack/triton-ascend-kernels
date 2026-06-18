@@ -60,7 +60,9 @@ def _triton_gather(
         yblk_ptr = tl.advance(yblk_ptr, (0, 1, 0))
 
 
-def triton_gather(x, indices, axis, batch_dims=0, negative_index_support=False):
+def triton_gather(
+    x, indices, axis, batch_dims=0, negative_index_support=False, block_size=0
+):
     """
     gather data according to axis.
 
