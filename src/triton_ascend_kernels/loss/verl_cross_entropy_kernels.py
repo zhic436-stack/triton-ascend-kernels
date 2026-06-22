@@ -1410,7 +1410,7 @@ def efficient_entropy_backward(
             raise AssertionError("Triton is required for efficient entropy kernel")
 
     elif _config._backward == BackwardEnum._Split_Dlogits_N:
-        vocab_per_split = 1024
+        vocab_per_split = 9504
         num_splits = (vocab_size + vocab_per_split - 1) // vocab_per_split
 
         _d_logits = torch.empty(
