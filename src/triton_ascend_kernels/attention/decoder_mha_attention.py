@@ -11,7 +11,7 @@ import logging
 
 import triton
 import triton.language as tl
-import triton.language.extra.ascend.libdevice as libdevice
+import triton.language.extra.cann.extension as al
 
 _MIN_BLOCK_KV = 32
 
@@ -96,7 +96,7 @@ def _fwd_kernel_stage1(
             # Selects data from multiple indices along a specified dimension and loads
             # them as tiles from GM directly to UB with zero-copy semantics.
             indices = kv_loc * q_head + cur_kv_head
-            k = libdevice.index_select_simd(
+            k = al.index_select_simd(
                 K_Buffer,
                 dim=0,
                 index=indices,
@@ -114,7 +114,7 @@ def _fwd_kernel_stage1(
                 qk *= xai_temperature_reg
             qk = tl.where(offs_n < split_kv_end, qk, float("-inf"))
 
-            v = libdevice.index_select_simd(
+            v = al.index_select_simd(
                 V_Buffer,
                 dim=0,
                 index=indices,
