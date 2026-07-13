@@ -11,6 +11,21 @@ sys.path.append("../kernel/")
 from mse_loss import mse_loss, DEVICE
 
 
+# 测试用例
+test_cases = [
+    ((2**7,), torch.float32, "1D 小张量"),
+    ((2**7,), torch.float16, "1D 小张量"),
+    ((2**10,), torch.float32, "1D 中等张量"),
+    ((2**10,), torch.float16, "1D 中等张量"),
+    ((2**20,), torch.float32, "1D 大张量"),
+    ((2**20,), torch.float16, "1D 大张量"),
+    ((10**6,), torch.float32, "1D 非2的整数幂"),
+    ((10**6,), torch.float16, "1D 非2的整数幂"),
+    ((2**4, 2**6, 2**6), torch.float32, "3D 小张量 [16, 64, 64]"),
+    ((2**4, 2**6, 2**6), torch.float16, "3D 小张量 [16, 64, 64]"),
+]
+
+
 def test_mse_loss_with_shape(shape, dtype):
     logging.info(f"{'='*60}")
     logging.info(f"Testing with dtype: {dtype}, shape: {shape}")
@@ -28,6 +43,10 @@ def test_mse_loss_with_shape(shape, dtype):
         atol = 1e-5
 
     reductions = ["none", "mean", "sum"]
+
+    passed = 0
+    failed = 0
+
     for reduction in reductions:
         logging.info(f"--- Test reduction='{reduction}' ---")
         try:
@@ -48,9 +67,11 @@ def test_mse_loss_with_shape(shape, dtype):
                 if has_inf_torch and has_inf_triton:
                     logging.info(f"  WARNING: Both outputs are inf (overflow)")
                     logging.info("✓ Test PASSED (both are inf)")
+                    passed += 1
                 elif has_nan_torch and has_nan_triton:
                     logging.info(f"  WARNING: Both outputs are NaN")
                     logging.info("✓ Test PASSED (both are NaN)")
+                    passed += 1
                 else:
                     logging.info(
                         f"  WARNING: output_torch contains inf={has_inf_torch}, nan={has_nan_torch}"
@@ -61,6 +82,7 @@ def test_mse_loss_with_shape(shape, dtype):
                     logging.info(f"  output_torch: {output_torch}")
                     logging.info(f"  output_triton: {output_triton}")
                     logging.info("✗ Test FAILED - one is inf/nan but other is not")
+                    failed += 1
             else:
                 # 使用 torch.allclose 检查误差
                 # 对于 sum 操作，由于 atomic_add 累加误差，需要更大的 atol
@@ -78,39 +100,48 @@ def test_mse_loss_with_shape(shape, dtype):
 
                 if is_close:
                     logging.info("✓ Test PASSED")
+                    passed += 1
                 else:
                     logging.info(f"output_torch: {output_torch}")
                     logging.info(f"output_triton: {output_triton}")
                     logging.info("✗ Test FAILED - torch.allclose returned False")
+                    failed += 1
 
         except Exception as e:
             logging.info(f"✗ Test FAILED with error: {e}")
             import traceback
 
             traceback.print_exc()
+            failed += 1
+
+    return passed, failed
 
 
 def main():
     logging.info("MSELoss Test Suite - 使用 torch.allclose 检查误差")
     logging.info(f"Device: {DEVICE}")
 
-    # 测试用例
-    test_cases = [
-        ((2**7,), torch.float32, "1D 小张量"),
-        ((2**7,), torch.float16, "1D 小张量"),
-        ((2**10,), torch.float32, "1D 中等张量"),
-        ((2**10,), torch.float16, "1D 中等张量"),
-        ((2**20,), torch.float32, "1D 大张量"),
-        ((2**20,), torch.float16, "1D 大张量"),
-        ((10**6,), torch.float32, "1D 非2的整数幂"),
-        ((10**6,), torch.float16, "1D 非2的整数幂"),
-        ((2**4, 2**6, 2**6), torch.float32, "3D 小张量 [16, 64, 64]"),
-        ((2**4, 2**6, 2**6), torch.float16, "3D 小张量 [16, 64, 64]"),
-    ]
+    total_passed = 0
+    total_failed = 0
 
     for shape, dtype, desc in test_cases:
         logging.info(f"\nTest case: {desc}")
-        test_mse_loss_with_shape(shape, dtype)
+        passed, failed = test_mse_loss_with_shape(shape, dtype)
+        total_passed += passed
+        total_failed += failed
+
+    # 打印统计结果
+    total_tests = total_passed + total_failed
+    logging.info(f"\n{'='*60}")
+    logging.info(f"测试统计结果:")
+    logging.info(f"  总测试项: {total_tests}")
+    logging.info(f"  ✓ 成功: {total_passed}")
+    logging.info(f"  ✗ 失败: {total_failed}")
+    if total_failed == 0:
+        logging.info(f"  所有测试通过！")
+    else:
+        logging.info(f"  通过率: {total_passed/total_tests*100:.1f}%")
+    logging.info(f"{'='*60}")
 
 
 if __name__ == "__main__":
