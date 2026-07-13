@@ -16,12 +16,14 @@ torch_npu.npu.set_device(device)
 # 没有此 patch，autotune 在计算 fp8 tensor 内存占用时会因 KeyError 崩溃
 try:
     from triton.backends.ascend.runtime.utils import byte_per_numel as _byte_per_numel
+
     if torch.float8_e4m3fn not in _byte_per_numel:
         _byte_per_numel[torch.float8_e4m3fn] = 1
     if torch.float8_e5m2 not in _byte_per_numel:
         _byte_per_numel[torch.float8_e5m2] = 1
 except Exception as e:
     import warnings
+
     warnings.warn(
         f"Failed to patch byte_per_numel for float8 types: {e}. "
         "FlashAttention autotune may fail with float8 inputs.",
