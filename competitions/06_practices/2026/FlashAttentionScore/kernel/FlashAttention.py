@@ -12,19 +12,32 @@ import triton.backends.ascend.runtime
 device = torch.device("npu:0")
 torch_npu.npu.set_device(device)
 
+# 修补 triton-ascend autotuner 的 byte_per_numel 以支持 float8 类型
+# 没有此 patch，autotune 在计算 fp8 tensor 内存占用时会因 KeyError 崩溃
+try:
+    from triton.backends.ascend.runtime.utils import byte_per_numel as _byte_per_numel
+    if torch.float8_e4m3fn not in _byte_per_numel:
+        _byte_per_numel[torch.float8_e4m3fn] = 1
+    if torch.float8_e5m2 not in _byte_per_numel:
+        _byte_per_numel[torch.float8_e5m2] = 1
+except Exception as e:
+    import warnings
+    warnings.warn(
+        f"Failed to patch byte_per_numel for float8 types: {e}. "
+        "FlashAttention autotune may fail with float8 inputs.",
+        RuntimeWarning,
+    )
+
 
 @triton.autotune(
     configs=[
-        triton.Config({"BQ": 256, "BK": 128}),
-        triton.Config({"BQ": 128, "BK": 64}),
-        triton.Config({"BQ": 64, "BK": 64}),
-        triton.Config({"BQ": 64, "BK": 32}),
-        triton.Config({"BQ": 32, "BK": 64}),
-        triton.Config({"BQ": 32, "BK": 32}),
-        triton.Config({"BQ": 16, "BK": 128}),
-        triton.Config({"BQ": 16, "BK": 64}),
-        triton.Config({"BQ": 16, "BK": 32}),
-        triton.Config({"BQ": 16, "BK": 16}),
+        # 基于 autotune 结果精简：保留排名靠前的配置
+        triton.Config({"BQ": 32, "BK": 128}),  # 最优（大多数场景）
+        triton.Config({"BQ": 16, "BK": 256}),  # n=1024 最优
+        triton.Config({"BQ": 32, "BK": 64}),  # 第二
+        triton.Config({"BQ": 16, "BK": 128}),  # 第三
+        triton.Config({"BQ": 64, "BK": 64}),  # 第四
+        triton.Config({"BQ": 16, "BK": 64}),  # 第五
     ],
     key=["n", "D"],  # 当 n 或 D 变化时重新调优
 )
@@ -50,7 +63,7 @@ def flash_attention_forward_kernel(
     stride_lb,
     stride_ln,
     n: tl.int32,
-    d_scale: tl.float32,
+    d_scale: tl.constexpr,
     IS_CAUSAL: tl.constexpr,
     BQ: tl.constexpr,
     BK: tl.constexpr,
@@ -99,22 +112,24 @@ def flash_attention_forward_kernel(
     o_i = tl.zeros([BQ, D], dtype=tl.float32)
 
     q_i = tl.load(q_block_ptr, boundary_check=(0, 1))
-    q_i *= d_scale
-
-    j = 0
 
     loop_end = tl.cdiv(n, BK)
     if IS_CAUSAL:
         loop_end = tl.cdiv((pid_tq + 1) * BQ, BK)
 
+    # 预计算 causal mask 的 Q 索引（循环不变量）
+    if IS_CAUSAL:
+        offs_q = pid_tq * BQ + tl.arange(0, BQ)
+
     for j in range(loop_end):
         k_j = tl.load(k_block_ptr, boundary_check=(0, 1))
         v_j = tl.load(v_block_ptr, boundary_check=(0, 1))
 
-        s_ij = tl.dot(q_i, k_j)
+        # tl.dot 保留输入原始类型(float8时为fp8×fp8 Cube高效计算)，
+        # 乘以 d_scale 在 dot 之后，保持 float32 累积精度
+        s_ij = tl.dot(q_i, k_j) * d_scale
 
         if IS_CAUSAL:
-            offs_q = pid_tq * BQ + tl.arange(0, BQ)
             offs_k = j * BK + tl.arange(0, BK)
             causal_mask = offs_q[:, None] >= offs_k[None, :]
             s_ij = tl.where(causal_mask, s_ij, -1e9)
@@ -124,6 +139,8 @@ def flash_attention_forward_kernel(
         p_ij = tl.exp(s_ij - m_new[:, None])
 
         l_new = scale * l_i + tl.sum(p_ij, axis=1)
+        # PV dot: p_ij 转为 V 类型，使 Cube 使用输入原生类型高效计算
+        # float32 时为 float32×float32，fp8 时为 fp8×fp8
         o_i = scale[:, None] * o_i + tl.dot(p_ij.to(v_j.dtype), v_j)
 
         l_i = l_new
@@ -155,7 +172,7 @@ class FlashAttention(torch.autograd.Function):
         out = torch.empty_like(q)
         l_i = torch.empty((b, n), dtype=torch.float32, device=device)
 
-        grid = (b, triton.cdiv(n, 16))
+        grid = lambda meta: (b, triton.cdiv(n, meta["BQ"]))
 
         flash_attention_forward_kernel[grid](
             q,
@@ -193,6 +210,12 @@ class FlashAttention(torch.autograd.Function):
         is_causal = ctx.is_causal
         b, n, d = q.shape
         scale = 1.0 / math.sqrt(d)
+
+        # float8 类型不支持 torch.matmul，需转换为 float32 计算
+        if q.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
+            q = q.to(torch.float32)
+            k = k.to(torch.float32)
+            v = v.to(torch.float32)
 
         dQ, dK, dV = _flash_attn_backward(
             q, k, v, out, grad_out[0], l_i, scale, is_causal
