@@ -97,7 +97,7 @@ def any_kernel_1(
     mid_size,
     BLOCK_SIZE: tl.constexpr,
 )
-    pid = tle.program_id(0) # 当前program的索引
+    pid = tl.program_id(0) # 当前program的索引
     offset = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE) #全局偏移索引：当前program的起始偏移地址+ 当前program内的局部范围 [0，BLOCK_SIZE]，pid * BLOCK_SIZE为起始偏移地址，tl.arange(0, BLOCK_SIZE)为当前program内的局部范围
     inp_ptrs = inp + offset #根据offset计算输入张量的指针位置
     mask = offset < n_elements #防止越界访问
