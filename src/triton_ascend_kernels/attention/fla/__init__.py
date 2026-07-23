@@ -4,6 +4,7 @@ from .chunk_scaled_dot_kkt import chunk_scaled_dot_kkt_fwd
 from .chunk import chunk_gated_delta_rule_fwd
 from .cumsum import chunk_local_cumsum
 from .solve_tril import solve_tril
+from .solve_tril_fla import solve_tril_fla
 from .wy_fast import recompute_w_u_fwd
 
 __all__ = [
@@ -13,5 +14,6 @@ __all__ = [
     "chunk_gated_delta_rule_fwd",
     "chunk_local_cumsum",
     "solve_tril",
+    "solve_tril_fla",
     "recompute_w_u_fwd",
 ]
