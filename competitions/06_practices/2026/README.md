@@ -23,6 +23,7 @@
 | quant      | awq_triton                | vector   |                    | sglang                                     |             |
 | quant      | per_token_group_quant_fp8 | vector   |                    | vLLM/FlagGems                              |             |
 | attention  | FlashAttentionScore       | CV融合   | Qwen/DS/Kimi/GLM   | vLLM/sglang/FBGEMM/FlagGems/mojo_opset     |             |
+| attention  | DiffusionAttention        | CV融合   | Diffusion/DiT       | mojo_opset                                 |             |
 | gmm        | fp8_GroupedMatmul         | CV融合   | Qwen/DS/Kimi/GLM   | sglang/FBGEMM/mojo_opset                   |             |
 | matmul     | addmm                     | CV融合   | GR                 | FlagGems                                   |             |
 | optim      | efficient_entropy_forward | CV融合   | OneRec             | verl                                       |             |
