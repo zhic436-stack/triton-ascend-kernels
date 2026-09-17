@@ -17,6 +17,8 @@ import torch
 import triton
 import triton.language as tl
 
+RCP_LN2 = 1.4426950216
+
 
 def prepare_lens(cu_seqlens: torch.LongTensor) -> torch.LongTensor:
     return cu_seqlens[1:] - cu_seqlens[:-1]
