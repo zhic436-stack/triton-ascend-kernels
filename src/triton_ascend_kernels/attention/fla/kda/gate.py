@@ -12,9 +12,12 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
+from triton_ascend_kernels.utils import is_arch35
+
 from .utils import prepare_chunk_indices
 from .op import exp
 from .softplus import softplus
+from .cache import fla_cache_autotune
 from .fla_utils import (
     autocast_custom_bwd,
     autocast_custom_fwd,
@@ -22,8 +25,36 @@ from .fla_utils import (
     input_guard,
 )
 
+_IS_ARCH35 = is_arch35()
+
 BT_LIST_AUTOTUNE = [32, 64, 128]
 NUM_WARPS_AUTOTUNE = [4, 8, 16, 32]
+
+# Arch-routed autotune config groups: the kernel implementations are shared,
+# only the tuned launch configuration groups differ between A2 and A5 (arch3.5).
+if _IS_ARCH35:
+    _GATE_FWD_CONFIGS = [triton.Config({"BT": BT}) for BT in BT_LIST_AUTOTUNE]
+    _GATE_BWD_KERNEL_CONFIGS = [
+        triton.Config({"multibuffer": MB}) for MB in [True, False]
+    ]
+    _GATE_CHUNK_CUMSUM_CONFIGS = [
+        triton.Config({"BS": BS, "multibuffer": MB})
+        for BS in [16, 32, 64]
+        for MB in [True, False]
+    ]
+else:
+    _GATE_FWD_CONFIGS = [
+        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
+        for BT in BT_LIST_AUTOTUNE
+        for num_warps in NUM_WARPS_AUTOTUNE
+        for num_stages in [2, 3]
+    ]
+    _GATE_BWD_KERNEL_CONFIGS = [
+        triton.Config({}, num_warps=16, num_stages=2),
+    ]
+    _GATE_CHUNK_CUMSUM_CONFIGS = [
+        triton.Config({"BS": 32}, num_warps=2),
+    ]
 
 
 def naive_kda_gate(
@@ -79,13 +110,8 @@ def naive_kda_lowerbound_gate(
         "USE_LOWER_BOUND": lambda args: args["lower_bound"] is not None,
     }
 )
-@triton.autotune(
-    configs=[
-        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
-        for BT in BT_LIST_AUTOTUNE
-        for num_warps in NUM_WARPS_AUTOTUNE
-        for num_stages in [2, 3]
-    ],
+@fla_cache_autotune(
+    configs=_GATE_FWD_CONFIGS,
     key=["H", "D"],
     **autotune_cache_kwargs,
 )
@@ -142,8 +168,8 @@ def kda_gate_fwd_kernel(
         "USE_LOWER_BOUND": lambda args: args["lower_bound"] is not None,
     }
 )
-@triton.autotune(
-    configs=[triton.Config({}, num_warps=16, num_stages=2)],
+@fla_cache_autotune(
+    configs=_GATE_BWD_KERNEL_CONFIGS,
     key=["H", "D"],
     **autotune_cache_kwargs,
 )
@@ -260,7 +286,7 @@ def kda_gate_bwd(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     H, K = g.shape[-2:]
     T = g.numel() // (H * K)
-    BT = 32
+    BT = 64 if _IS_ARCH35 else 32
     NT = triton.cdiv(T, BT)
 
     dg = torch.empty_like(g, dtype=torch.float32)
@@ -367,8 +393,8 @@ def fused_kda_gate(
         "USE_LOWER_BOUND": lambda args: args["lower_bound"] is not None,
     }
 )
-@triton.autotune(
-    configs=[triton.Config({"BS": 32}, num_warps=2)],
+@fla_cache_autotune(
+    configs=_GATE_CHUNK_CUMSUM_CONFIGS,
     key=["H", "S", "BT", "IS_VARLEN", "REVERSE"],
     **autotune_cache_kwargs,
 )

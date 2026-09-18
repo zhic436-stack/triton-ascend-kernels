@@ -13,15 +13,31 @@ import triton
 import triton.language as tl
 
 from .fla_utils import autotune_cache_kwargs, input_guard
+from .cache import fla_cache_autotune
+from triton_ascend_kernels.utils import is_arch35
+
+_IS_ARCH35 = is_arch35()
 
 BT_LIST = [8, 16, 32, 64, 128]
-NUM_WARPS_AUTOTUNE = [1, 2, 4, 8, 16, 32]
+
+# Arch-routed autotune config groups: kernel implementations are shared, only
+# the tuned launch configuration groups differ between A2 and A5 (arch3.5).
+if _IS_ARCH35:
+    _L2NORM_CONFIGS = [triton.Config({})]
+    _L2NORM_BT_CONFIGS = [triton.Config({"BT": BT}) for BT in BT_LIST]
+else:
+    _L2NORM_CONFIGS = [
+        triton.Config({}, num_warps=num_warps) for num_warps in [1, 2, 4, 8, 16, 32]
+    ]
+    _L2NORM_BT_CONFIGS = [
+        triton.Config({"BT": BT}, num_warps=num_warps)
+        for num_warps in [1, 2, 4, 8, 16]
+        for BT in BT_LIST
+    ]
 
 
-@triton.autotune(
-    configs=[
-        triton.Config({}, num_warps=num_warps) for num_warps in NUM_WARPS_AUTOTUNE
-    ],
+@fla_cache_autotune(
+    configs=_L2NORM_CONFIGS,
     key=["D"],
     **autotune_cache_kwargs,
 )
@@ -48,10 +64,8 @@ def l2norm_fwd_kernel1(
     tl.store(rstd + i_t, b_rstd)
 
 
-@triton.autotune(
-    configs=[
-        triton.Config({}, num_warps=num_warps) for num_warps in NUM_WARPS_AUTOTUNE
-    ],
+@fla_cache_autotune(
+    configs=_L2NORM_CONFIGS,
     key=["D"],
     **autotune_cache_kwargs,
 )
@@ -79,12 +93,8 @@ def l2norm_bwd_kernel1(
     tl.store(dx + cols, b_dx, mask=mask)
 
 
-@triton.autotune(
-    configs=[
-        triton.Config({"BT": BT}, num_warps=num_warps)
-        for num_warps in [1, 2, 4, 8, 16]
-        for BT in BT_LIST
-    ],
+@fla_cache_autotune(
+    configs=_L2NORM_BT_CONFIGS,
     key=["D", "NB"],
     **autotune_cache_kwargs,
 )
@@ -113,12 +123,8 @@ def l2norm_fwd_kernel(
     tl.store(p_rstd, b_rstd.to(p_rstd.dtype.element_ty), boundary_check=(0,))
 
 
-@triton.autotune(
-    configs=[
-        triton.Config({"BT": BT}, num_warps=num_warps)
-        for num_warps in [1, 2, 4, 8, 16]
-        for BT in BT_LIST
-    ],
+@fla_cache_autotune(
+    configs=_L2NORM_BT_CONFIGS,
     key=["D", "NB"],
     **autotune_cache_kwargs,
 )

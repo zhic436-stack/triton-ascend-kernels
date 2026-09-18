@@ -13,6 +13,45 @@ import triton.language as tl
 
 from .utils import prepare_chunk_indices
 from .fla_utils import autotune_cache_kwargs, input_guard
+from .cache import fla_cache_autotune
+from triton_ascend_kernels.utils import is_arch35
+
+_IS_ARCH35 = is_arch35()
+
+# Arch-routed autotune config groups: kernel implementations are shared, only
+# the tuned launch configuration groups differ between A2 and A5 (arch3.5).
+if _IS_ARCH35:
+    _LOCAL_CUMSUM_SCALAR_CONFIGS = [triton.Config({})]
+    _LOCAL_CUMSUM_VECTOR_CONFIGS = [
+        triton.Config({"BS": BS, "multibuffer": MB})
+        for BS in [32, 64]
+        for MB in [True, False]
+    ]
+    _GLOBAL_CUMSUM_SCALAR_CONFIGS = [
+        triton.Config({"BT": BT}) for BT in [32, 64, 128, 256]
+    ]
+    _GLOBAL_CUMSUM_VECTOR_CONFIGS = [
+        triton.Config({"BT": BT}) for BT in [16, 32, 64, 128]
+    ]
+else:
+    _LOCAL_CUMSUM_SCALAR_CONFIGS = [
+        triton.Config({}, num_warps=num_warps) for num_warps in [1, 2, 4, 8]
+    ]
+    _LOCAL_CUMSUM_VECTOR_CONFIGS = [
+        triton.Config({"BS": 32}, num_warps=8),
+    ]
+    _GLOBAL_CUMSUM_SCALAR_CONFIGS = [
+        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
+        for BT in [32, 64, 128, 256]
+        for num_warps in [2, 4, 8]
+        for num_stages in [1, 2, 3, 4]
+    ]
+    _GLOBAL_CUMSUM_VECTOR_CONFIGS = [
+        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
+        for BT in [16, 32, 64, 128]
+        for num_warps in [2, 4, 8]
+        for num_stages in [1, 2, 3, 4]
+    ]
 
 
 @triton.heuristics(
@@ -21,8 +60,8 @@ from .fla_utils import autotune_cache_kwargs, input_guard
         "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
     }
 )
-@triton.autotune(
-    configs=[triton.Config({}, num_warps=num_warps) for num_warps in [1, 2, 4, 8]],
+@fla_cache_autotune(
+    configs=_LOCAL_CUMSUM_SCALAR_CONFIGS,
     key=["B", "H", "BT", "IS_VARLEN", "REVERSE"],
     **autotune_cache_kwargs,
 )
@@ -82,8 +121,8 @@ def chunk_local_cumsum_scalar_kernel(
         "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
     }
 )
-@triton.autotune(
-    configs=[triton.Config({"BS": 32}, num_warps=8)],
+@fla_cache_autotune(
+    configs=_LOCAL_CUMSUM_VECTOR_CONFIGS,
     key=["B", "H", "S", "BT", "IS_VARLEN", "REVERSE"],
     **autotune_cache_kwargs,
 )
@@ -169,13 +208,8 @@ def chunk_local_cumsum_vector_kernel(
         "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
     }
 )
-@triton.autotune(
-    configs=[
-        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
-        for BT in [32, 64, 128, 256]
-        for num_warps in [2, 4, 8]
-        for num_stages in [1, 2, 3, 4]
-    ],
+@fla_cache_autotune(
+    configs=_GLOBAL_CUMSUM_SCALAR_CONFIGS,
     key=["B", "H", "IS_VARLEN", "REVERSE"],
     **autotune_cache_kwargs,
 )
@@ -241,13 +275,8 @@ def chunk_global_cumsum_scalar_kernel(
         "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
     }
 )
-@triton.autotune(
-    configs=[
-        triton.Config({"BT": BT}, num_warps=num_warps, num_stages=num_stages)
-        for BT in [16, 32, 64, 128]
-        for num_warps in [2, 4, 8]
-        for num_stages in [1, 2, 3, 4]
-    ],
+@fla_cache_autotune(
+    configs=_GLOBAL_CUMSUM_VECTOR_CONFIGS,
     key=["B", "H", "S", "IS_VARLEN", "REVERSE"],
     **autotune_cache_kwargs,
 )
