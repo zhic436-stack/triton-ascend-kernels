@@ -14,6 +14,24 @@ import triton.language as tl
 from .utils import prepare_chunk_indices
 from .op import exp, exp2
 from .fla_utils import autotune_cache_kwargs
+from .cache import fla_cache_autotune
+from triton_ascend_kernels.utils import is_arch35
+
+_IS_ARCH35 = is_arch35()
+
+# Arch-routed autotune config groups: kernel implementations are shared, only
+# the tuned launch configuration groups differ between A2 and A5 (arch3.5).
+if _IS_ARCH35:
+    _GLA_O_CONFIGS = [
+        triton.Config({"BK": BK, "BV": BV, "multibuffer": MB})
+        for BK in [64, 128]
+        for BV in [64, 128]
+        for MB in [True, False]
+    ]
+else:
+    _GLA_O_CONFIGS = [
+        triton.Config({"BK": 64, "BV": 128}, num_warps=4, num_stages=4),
+    ]
 
 
 @triton.heuristics(
@@ -21,8 +39,8 @@ from .fla_utils import autotune_cache_kwargs
         "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
     }
 )
-@triton.autotune(
-    configs=[triton.Config({"BK": 64, "BV": 128}, num_warps=4, num_stages=4)],
+@fla_cache_autotune(
+    configs=_GLA_O_CONFIGS,
     key=["BT", "TRANSPOSE_STATE"],
     **autotune_cache_kwargs,
 )
@@ -159,8 +177,8 @@ def chunk_gla_fwd_o_gk(
     cu_seqlens: torch.LongTensor | None = None,
     chunk_size: int = 64,
     chunk_indices: torch.LongTensor | None = None,
-    use_exp2: bool = False,
-    transpose_state_layout: bool = False,
+    use_exp2: bool = True,
+    state_v_first: bool = False,
 ):
     B, T, H, K, V = *q.shape, v.shape[-1]
     BT = chunk_size
@@ -193,6 +211,6 @@ def chunk_gla_fwd_o_gk(
         BT=BT,
         scalar=scalar,
         USE_EXP2=use_exp2,
-        TRANSPOSE_STATE=transpose_state_layout,
+        TRANSPOSE_STATE=state_v_first,
     )
     return o

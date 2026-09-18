@@ -10,6 +10,8 @@
 import torch
 
 from .chunk_delta_h_kda import chunk_gated_delta_rule_fwd_h
+from .cp import FLACPContext
+from .cp.chunk_delta_h import chunk_gated_delta_rule_fwd_h_pre_process, compress_h0
 from .gla_chunk_kda import chunk_gla_fwd_o_gk
 from .chunk_intra import chunk_kda_fwd_intra
 from .gate import kda_gate_chunk_cumsum
@@ -26,6 +28,7 @@ def chunk_kda_fwd(
     scale: float,
     initial_state: torch.Tensor,
     output_final_state: bool,
+    state_v_first: bool = False,
     cu_seqlens: torch.LongTensor | None = None,
     cu_seqlens_cpu: torch.LongTensor | None = None,
     chunk_indices: torch.LongTensor | None = None,
@@ -37,7 +40,7 @@ def chunk_kda_fwd(
     dt_bias: torch.Tensor | None = None,
     disable_recompute: bool = False,
     return_intermediate_states: bool = False,
-    transpose_state_layout: bool = False,
+    cp_context: FLACPContext | None = None,
 ):
     # Apply gate activation
     g_org = None
@@ -62,6 +65,7 @@ def chunk_kda_fwd(
             chunk_indices=chunk_indices,
         )
 
+    # qg = None if disable_recompute is False
     w, u, qg, kg, Aqk, Akk = chunk_kda_fwd_intra(
         q=q,
         k=k,
@@ -76,6 +80,19 @@ def chunk_kda_fwd(
         disable_recompute=disable_recompute,
     )
 
+    if cp_context is not None:
+        initial_state = chunk_gated_delta_rule_fwd_h_pre_process(
+            k=kg,
+            w=w,
+            u=u,
+            gk=g,
+            cu_seqlens=cu_seqlens,
+            initial_state=initial_state,
+            context=cp_context,
+            chunk_size=chunk_size,
+            state_v_first=state_v_first,
+        )
+
     h, v_new, final_state = chunk_gated_delta_rule_fwd_h(
         k=kg,
         w=w,
@@ -86,9 +103,16 @@ def chunk_kda_fwd(
         cu_seqlens=cu_seqlens,
         cu_seqlens_cpu=cu_seqlens_cpu,
         chunk_indices=chunk_indices,
-        use_exp2=True,
-        transpose_state_layout=transpose_state_layout,
+        chunk_size=chunk_size,
+        state_v_first=state_v_first,
     )
+
+    if cp_context is not None:
+        # In Context Parallel (CP) mode, global initial states are not supported at the entry point.
+        # The `initial_state` here is computed internally via inter-rank communication.
+        # Since only the first sequence in the local batch can be a continuation of a cross-rank sequence,
+        # only the first state in the tensor is relevant. We compress it to optimize memory for `save_for_backward`.
+        initial_state = compress_h0(initial_state, context=cp_context)
 
     o = chunk_gla_fwd_o_gk(
         q=q,
@@ -100,14 +124,12 @@ def chunk_kda_fwd(
         cu_seqlens=cu_seqlens,
         chunk_size=chunk_size,
         chunk_indices=chunk_indices,
-        use_exp2=True,
-        transpose_state_layout=transpose_state_layout,
+        state_v_first=state_v_first,
     )
     if disable_recompute is False:
         # Delete to save memory
         w, u, qg, kg, v_new = None, None, None, None, None
         if not return_intermediate_states:
-            # Only delete h if not requested for inference
             h = None
         if use_gate_in_kernel:
             g = None

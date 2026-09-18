@@ -9,6 +9,22 @@
 
 import torch
 from einops import rearrange
+from torch.utils.checkpoint import checkpoint
+
+
+def _naive_recurrent_kda_segment(S, q_s, k_s, v_s, g_s, b_s):
+    """Run the naive KDA recurrence over a segment of tokens, returning ``(S, o_seg)``."""
+    o_s = torch.empty_like(v_s)
+    for i in range(q_s.shape[1]):
+        q_i, k_i, v_i, g_i, b_i = q_s[:, i], k_s[:, i], v_s[:, i], g_s[:, i], b_s[:, i]
+        S = S * g_i[..., None].exp()
+        S = S + torch.einsum(
+            "b h k, b h v -> b h k v",
+            b_i[..., None] * k_i,
+            v_i - (k_i[..., None] * S).sum(-2),
+        )
+        o_s[:, i] = torch.einsum("b h k, b h k v -> b h v", q_i, S)
+    return S, o_s
 
 
 def naive_recurrent_kda(
@@ -20,28 +36,66 @@ def naive_recurrent_kda(
     scale: float | None = None,
     initial_state: torch.Tensor | None = None,
     output_final_state: bool = False,
+    checkpoint_size: int = 0,
 ):
+    r"""
+    Args:
+        q (torch.Tensor):
+            Queries of shape ``[B, T, H, K]``.
+        k (torch.Tensor):
+            Keys of shape ``[B, T, H, K]``.
+        v (torch.Tensor):
+            Values of shape ``[B, T, HV, V]``. ``HV`` must be divisible by ``H``.
+        g (torch.Tensor):
+            Per-dimension decay gates (log-space) of shape ``[B, T, HV, K]``.
+        beta (torch.Tensor):
+            Beta scalars of shape ``[B, T, HV]``.
+        scale (Optional[float]):
+            Scale factor. Defaults to ``1 / sqrt(K)``.
+        initial_state (Optional[torch.Tensor]):
+            Initial state of shape ``[B, HV, K, V]``.
+        output_final_state (bool):
+            Whether to return the final state.
+        checkpoint_size (int):
+            If > 0, truncate the O(T) autograd graph into chunks with gradient
+            checkpointing. Default: 0 (no checkpointing).
+
+    Returns:
+        A tuple ``(o, S)`` where ``o`` has shape ``[B, T, HV, V]`` and
+        ``S`` has shape ``[B, HV, K, V]`` if ``output_final_state`` else ``None``.
+    """
     dtype = v.dtype
-    B, T, H, K, V = *q.shape, v.shape[-1]
+    B, T, H, K, HV, V = *q.shape, v.shape[2], v.shape[-1]
+    G = HV // H
     if scale is None:
         scale = K**-0.5
 
     q, k, v, g, beta = map(lambda x: x.to(torch.float), [q, k, v, g, beta])
-    q = q * scale
+    q = q.repeat_interleave(G, dim=2) * scale  # [B, T, HV, K]
+    k = k.repeat_interleave(G, dim=2)  # [B, T, HV, K]
 
-    S = k.new_zeros(B, H, K, V).to(q)
+    S = k.new_zeros(B, HV, K, V).to(q)
     if initial_state is not None:
         S += initial_state
-    o = torch.zeros_like(v)
-    for i in range(0, T):
-        q_i, k_i, v_i, g_i, b_i = q[:, i], k[:, i], v[:, i], g[:, i], beta[:, i]
-        S = S * g_i[..., None].exp()
-        S = S + torch.einsum(
-            "b h k, b h v -> b h k v",
-            b_i[..., None] * k_i,
-            v_i - (k_i[..., None] * S).sum(-2),
-        )
-        o[:, i] = torch.einsum("b h k, b h k v -> b h v", q_i, S)
+    if checkpoint_size > 0 and (
+        S.requires_grad or any(x.requires_grad for x in (q, k, v, g, beta))
+    ):
+        o = torch.zeros_like(v)
+        for start in range(0, T, checkpoint_size):
+            end = min(start + checkpoint_size, T)
+            S, o_seg = checkpoint(
+                _naive_recurrent_kda_segment,
+                S,
+                q[:, start:end],
+                k[:, start:end],
+                v[:, start:end],
+                g[:, start:end],
+                beta[:, start:end],
+                use_reentrant=False,
+            )
+            o[:, start:end] = o_seg
+    else:
+        S, o = _naive_recurrent_kda_segment(S, q, k, v, g, beta)
     if not output_final_state:
         S = None
     return o.to(dtype), S
@@ -58,25 +112,59 @@ def naive_chunk_kda(
     output_final_state: bool = False,
     chunk_size: int = 64,
 ):
+    r"""
+    Args:
+        q (torch.Tensor):
+            Queries of shape ``[B, T, H, K]``.
+        k (torch.Tensor):
+            Keys of shape ``[B, T, H, K]``.
+        v (torch.Tensor):
+            Values of shape ``[B, T, HV, V]``. ``HV`` must be divisible by ``H``.
+        g (torch.Tensor):
+            Per-dimension decay gates (log-space) of shape ``[B, T, HV, K]``.
+        beta (torch.Tensor):
+            Beta scalars of shape ``[B, T, HV]``.
+        scale (Optional[float]):
+            Scale factor. Defaults to ``1 / sqrt(K)``.
+        initial_state (Optional[torch.Tensor]):
+            Initial state of shape ``[B, HV, K, V]``.
+        output_final_state (bool):
+            Whether to return the final state.
+        chunk_size (int):
+            Chunk size for the chunked computation. Default: 64.
+
+    Returns:
+        A tuple ``(o, S)`` where ``o`` has shape ``[B, T, HV, V]`` and
+        ``S`` has shape ``[B, HV, K, V]`` if ``output_final_state`` else ``None``.
+    """
     dtype = v.dtype
-    B, T, H, K, V = *q.shape, v.shape[-1]
+    B, T, H, K, HV, V = *q.shape, v.shape[2], v.shape[-1]
+    G = HV // H
     BT = chunk_size
     NT = T // BT
     if scale is None:
         scale = K**-0.5
     assert T % BT == 0
 
-    q, k, v, g, beta = map(
-        lambda x: rearrange(x, "b (n c) h ... -> b h n c ...", c=BT).to(torch.float),
-        [q, k, v, g, beta],
-    )
-    q = q * scale
+    # Rearrange into chunks: [B, head, NT, BT, ...]
+    q, k = [
+        rearrange(x, "b (n c) h ... -> b h n c ...", c=BT).to(torch.float)
+        for x in [q, k]
+    ]
+    v, g, beta = [
+        rearrange(x, "b (n c) h ... -> b h n c ...", c=BT).to(torch.float)
+        for x in [v, g, beta]
+    ]
+    # Expand q/k to value head dim for GVA: [B, H, ...] -> [B, HV, ...]
+    q = q.repeat_interleave(G, dim=1) * scale  # [B, HV, NT, BT, K]
+    k = k.repeat_interleave(G, dim=1)  # [B, HV, NT, BT, K]
     g = g.cumsum(-2)
 
     # note that diagonal is masked.
     mask = torch.triu(torch.ones(BT, BT, dtype=torch.bool, device=q.device), diagonal=0)
 
-    A = torch.zeros(*q.shape[:-1], BT, dtype=torch.float, device=q.device)
+    # Akk uses k (expanded to HV) and g (per value head)
+    A = torch.zeros(*g.shape[:-1], BT, dtype=torch.float, device=q.device)
     for i in range(BT):
         k_i = k[..., i, :]
         g_i = g[..., i : i + 1, :]
@@ -93,30 +181,29 @@ def naive_chunk_kda(
     w = A @ (g.exp() * k)
     u = A @ v
 
-    S = k.new_zeros(B, H, K, V).to(q)
+    S = k.new_zeros(B, HV, K, V).to(q)
     if initial_state is not None:
         S += initial_state
     o = torch.zeros_like(v)
     mask = torch.triu(torch.ones(BT, BT, dtype=torch.bool, device=q.device), diagonal=1)
     for i in range(0, NT):
-        # [B, H, BT, ...]
-        q_i, k_i, u_i, g_i, w_i = (
-            q[:, :, i],
-            k[:, :, i],
-            u[:, :, i],
-            g[:, :, i],
-            w[:, :, i],
-        )
-        A = torch.zeros(B, H, BT, BT, dtype=torch.float, device=q.device)
+        # [B, HV, BT, ...]
+        q_i = q[:, :, i]  # [B, HV, BT, K]
+        k_i = k[:, :, i]  # [B, HV, BT, K]
+        u_i = u[:, :, i]  # [B, HV, BT, V]
+        g_i = g[:, :, i]  # [B, HV, BT, K]
+        w_i = w[:, :, i]  # [B, HV, BT, K]
+        # Aqk: per value head (q from qk head, g from value head, k from qk head)
+        Aqk = torch.zeros(B, HV, BT, BT, dtype=torch.float, device=q.device)
         for j in range(BT):
             k_j = k[:, :, i, j]
             g_j = g[:, :, i, j : j + 1, :]
-            A[..., j] = torch.einsum(
+            Aqk[..., j] = torch.einsum(
                 "... c d, ... d -> ... c", q_i * (g_i - g_j).exp(), k_j
             )
-        A = A.masked_fill(mask, 0)
+        Aqk = Aqk.masked_fill(mask, 0)
         v_i = u_i - w_i @ S
-        o[:, :, i] = (q_i * g_i.exp()) @ S + A @ v_i
+        o[:, :, i] = (q_i * g_i.exp()) @ S + Aqk @ v_i
         S = S * rearrange(g_i[:, :, -1].exp(), "b h k -> b h k 1")
         S += rearrange((g_i[:, :, -1:] - g_i).exp() * k_i, "b h c k -> b h k c") @ v_i
     if not output_final_state:

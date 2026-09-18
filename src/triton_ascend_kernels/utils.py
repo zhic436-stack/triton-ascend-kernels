@@ -20,7 +20,10 @@
 
 
 import torch
+import torch_npu
 import triton.runtime.driver as driver
+
+from functools import lru_cache
 
 
 # get aicore number
@@ -33,3 +36,11 @@ def get_npu_aicore_num():
 def get_npu_vectorcore_num():
     device = torch.npu.current_device()
     return driver.active.utils.get_device_properties(device)["num_vectorcore"]
+
+
+@lru_cache
+def is_arch35():
+    return (
+        "Ascend910_95" in torch_npu.npu.get_device_name()
+        or "Ascend950" in torch_npu.npu.get_device_name()
+    )
