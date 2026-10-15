@@ -67,7 +67,7 @@ class ChunkKDAFunction(torch.autograd.Function):
         lower_bound: float | None = None,
         disable_recompute: bool = False,
         return_intermediate_states: bool = False,
-        transpose_state_layout: bool = False,
+        state_v_first: bool = False,
     ):
         chunk_size = 64
 
@@ -117,7 +117,7 @@ class ChunkKDAFunction(torch.autograd.Function):
             dt_bias=dt_bias,
             disable_recompute=disable_recompute,
             return_intermediate_states=return_intermediate_states,
-            state_v_first=transpose_state_layout,
+            state_v_first=state_v_first,
         )
 
         if return_intermediate_states:
@@ -159,7 +159,7 @@ class ChunkKDAFunction(torch.autograd.Function):
         ctx.use_qk_l2norm_in_kernel = use_qk_l2norm_in_kernel
         ctx.use_gate_in_kernel = use_gate_in_kernel
         ctx.disable_recompute = disable_recompute
-        ctx.transpose_state_layout = transpose_state_layout
+        ctx.state_v_first = state_v_first
         return o.type_as(q), final_state
 
     @staticmethod
@@ -222,7 +222,7 @@ class ChunkKDAFunction(torch.autograd.Function):
             kg=kg,
             v_new=v_new,
             h=h,
-            state_v_first=ctx.transpose_state_layout,
+            state_v_first=ctx.state_v_first,
         )
         if ctx.use_qk_l2norm_in_kernel:
             dq = l2norm_bwd(q, q_rstd, dq)

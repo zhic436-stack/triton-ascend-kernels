@@ -14,6 +14,7 @@ import triton.language as tl
 from .op import exp2
 from triton_ascend_kernels.utils import is_arch35
 
+from .utils import prepare_chunk_indices
 from .fla_utils import autotune_cache_kwargs
 from .cache import fla_cache_autotune
 
@@ -224,6 +225,7 @@ def chunk_kda_fwd_kernel_intra_token_parallel_a5(
     Akk,
     scale,
     cu_seqlens,
+    chunk_indices,
     N,
     T,
     H: tl.constexpr,
@@ -241,26 +243,23 @@ def chunk_kda_fwd_kernel_intra_token_parallel_a5(
     # triangle of a sub-chunk, so its k/g j-blocks are loaded once and
     # reused by every causally-dependent token of the sub-chunk.
     if IS_VARLEN:
-        t0 = i_sg * BC
-        i_n = 0
-        left, right = 0, N
-
-        # Unrolled binary search (max B=2^32)
-        # 20 iterations covers B=1M, usually enough
-        for _ in range(20):
-            if left < right:
-                mid = (left + right) // 2
-                if t0 < tl.load(cu_seqlens + mid + 1).to(tl.int32):
-                    right = mid
-                else:
-                    left = mid + 1
-        i_n = left
-
+        # Sub-chunks are sequence-relative (i_ts aligned to BC inside the
+        # sequence, so a sub-chunk never straddles a BT chunk boundary and
+        # the Aqk column mapping i_s*BC + o_j stays consistent with the
+        # chunk-relative layout expected by the consumers). The global
+        # packed-timeline enumeration (t0 = i_sg*BC, i_ts = t0 - bos) used
+        # before only worked when every cu_seqlens entry was BC-aligned;
+        # unaligned sequence starts left the rows near the sequence head
+        # unwritten (uninitialized Aqk/Akk -> NaN) and misplaced columns.
+        NC: tl.constexpr = BT // BC
+        i_c, i_s0 = i_sg // NC, i_sg % NC
+        i_n = tl.load(chunk_indices + i_c * 2).to(tl.int32)
+        i_cs = tl.load(chunk_indices + i_c * 2 + 1).to(tl.int32)
         bos, eos = tl.load(cu_seqlens + i_n).to(tl.int32), tl.load(
             cu_seqlens + i_n + 1
         ).to(tl.int32)
         T = eos - bos
-        i_ts = t0 - bos
+        i_ts = i_cs * BT + i_s0 * BC
         if i_ts >= T:
             return
     else:
@@ -387,6 +386,7 @@ def _chunk_kda_fwd_intra_token_parallel_a5(
     cu_seqlens: torch.LongTensor | None = None,
     chunk_size: int = 64,
     sub_chunk_size: int = 16,
+    chunk_indices: torch.LongTensor | None = None,
 ) -> None:
     """
     Token-parallel implementation: each token gets its own thread block.
@@ -405,17 +405,28 @@ def _chunk_kda_fwd_intra_token_parallel_a5(
         scale: attention scale
         chunk_size: BT (default 64)
         sub_chunk_size: BC (default 16)
+        chunk_indices: [2, NT] chunk -> (seq, chunk-in-seq) map for varlen
     """
     B, T, H, K, HV = *q.shape, gk.shape[2]
     N = len(cu_seqlens) - 1 if cu_seqlens is not None else B
     BT = chunk_size
     BC = sub_chunk_size
 
+    if cu_seqlens is not None:
+        if chunk_indices is None:
+            chunk_indices = prepare_chunk_indices(cu_seqlens, BT)
+        # axis 0 enumerates sequence-relative BC sub-chunks (chunk x NC);
+        # surplus programs past a short sequence tail return in-kernel
+        num_sg = len(chunk_indices) * (BT // BC)
+    else:
+        chunk_indices = None
+        num_sg = B * triton.cdiv(T, BC)
+
     # axis 0 enumerates BC sub-chunks (one program per causal triangle);
     # axis 1 enumerates qk-head slots (H of them), each program covers the G
     # value heads of its BH slots via the in-kernel r loop
     def grid(meta):
-        return (B * triton.cdiv(T, BC), triton.cdiv(H, meta["BH"]))
+        return (num_sg, triton.cdiv(H, meta["BH"]))
 
     chunk_kda_fwd_kernel_intra_token_parallel_a5[grid](
         q=q,
@@ -426,6 +437,7 @@ def _chunk_kda_fwd_intra_token_parallel_a5(
         Akk=Akk,
         scale=scale,
         cu_seqlens=cu_seqlens,
+        chunk_indices=chunk_indices,
         N=N,
         T=T,
         H=H,
