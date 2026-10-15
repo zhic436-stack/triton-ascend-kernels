@@ -525,6 +525,9 @@ def chunk_kda_bwd_kernel_intra(
 
             b_dq2 = tl.zeros([BC, BK], dtype=tl.float32)
             b_dk2 = tl.zeros([BC, BK], dtype=tl.float32)
+            o_i = tl.arange(0, BC)
+            m_row = (i_ti + o_i) < T_local
+
             if i_i > 0:
                 p_gn = g_local + i_ti * H * K + o_k
                 b_gn = tl.load(p_gn, mask=m_k, other=0).to(tl.float32)[None, :]
@@ -568,12 +571,13 @@ def chunk_kda_bwd_kernel_intra(
                     b_dAkk = tl.load(p_dAkk, boundary_check=(0, 1))
                     b_dq2 += tl.dot(b_dAqk, b_kg)
                     b_dk2 += tl.dot(b_dAkk, b_kg)
-                b_gqn = exp2(b_g - b_gn)
+                # padding rows past T_local carry b_g == 0, so b_g - b_gn > 0 and
+                # exp2 overflows to inf; 0*inf inside later ops yields NaN that
+                # tl.dot would spread to valid rows. Force their exponent to 0.
+                b_gqn = exp2(tl.where(m_row[:, None], b_g - b_gn, 0.0))
                 b_dq2 *= b_gqn
                 b_dk2 *= b_gqn
 
-            o_i = tl.arange(0, BC)
-            m_dA = (i_ti + o_i) < T_local
             o_dA = (i_ti + o_i) * H * BT + i_i * BC
             p_kj = k_local + i_ti * H * K + o_k
             p_gkj = g_local + i_ti * H * K + o_k
@@ -623,7 +627,7 @@ def chunk_kda_bwd_kernel_intra(
                 b_dAqk_diag_qk = tl.load(p_dAqk, boundary_check=(0, 1)).to(tl.float32)
                 b_dAkk_diag_qk = tl.load(p_dAkk, boundary_check=(0, 1)).to(tl.float32)
 
-                b_g_diag_qk = b_g - b_gn
+                b_g_diag_qk = tl.where(m_row[:, None], b_g - b_gn, 0.0)
                 exp_b_g_diag_qk = exp2(b_g_diag_qk)
                 exp_neg_b_g_diag_qk = exp2(-b_g_diag_qk)
 
@@ -632,8 +636,8 @@ def chunk_kda_bwd_kernel_intra(
                 b_dk2 += tl.dot(b_dAkk_diag_qk, b_k_exp_diag_qk) * exp_b_g_diag_qk
             else:
                 for j in range(0, min(BC, T_local - i_t * BT - i_i * BC)):
-                    b_dAqk = tl.load(dAqk_local + o_dA + j, mask=m_dA, other=0)
-                    b_dAkk = tl.load(dAkk_local + o_dA + j, mask=m_dA, other=0)
+                    b_dAqk = tl.load(dAqk_local + o_dA + j, mask=m_row, other=0)
+                    b_dAkk = tl.load(dAkk_local + o_dA + j, mask=m_row, other=0)
                     b_kj = tl.load(p_kj, mask=m_k, other=0).to(tl.float32)
                     b_gkj = tl.load(p_gkj, mask=m_k, other=0).to(tl.float32)
                     m_i = o_i[:, None] >= j
@@ -786,7 +790,10 @@ def chunk_kda_bwd_kernel_intra(
                 b_dAqk_diag_kk = tl.load(p_dAqk, boundary_check=(0, 1)).to(tl.float32)
                 b_dAkk_diag_kk = tl.load(p_dAkk, boundary_check=(0, 1)).to(tl.float32)
 
-                b_g_diag_kk = b_g - b_gn
+                # padding rows past T_local carry b_g == 0 -> b_g - b_gn > 0 ->
+                # exp2 overflows to inf -> 0*inf = NaN inside b_q_exp/b_kb_exp,
+                # and tl.dot spreads the NaN to every output row. Mask to 0.
+                b_g_diag_kk = tl.where(m_row[:, None], b_g - b_gn, 0.0)
                 exp_b_g_diag_kk = exp2(b_g_diag_kk)
                 exp_neg_b_g_diag_kk = exp2(-b_g_diag_kk)
 

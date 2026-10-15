@@ -416,7 +416,7 @@ def _chunk_kda_bwd_wy_dqkg_fused_a2(
     cu_seqlens: torch.LongTensor | None = None,
     chunk_size: int = 64,
     chunk_indices: torch.LongTensor | None = None,
-    transpose_state_layout: bool = False,
+    state_v_first: bool = False,
 ):
     B, T, H, K, V = *k.shape, v.shape[-1]
     BT = chunk_size
@@ -469,7 +469,7 @@ def _chunk_kda_bwd_wy_dqkg_fused_a2(
         K=K,
         V=V,
         BT=BT,
-        TRANSPOSE_STATE=transpose_state_layout,
+        TRANSPOSE_STATE=state_v_first,
         stride_hz=stride_hz,
     )
     db = torch.permute(db_t, (1, 2, 0)).contiguous()
@@ -501,7 +501,7 @@ def _chunk_kda_bwd_a2(
     A_log: torch.Tensor | None = None,
     dt_bias: torch.Tensor | None = None,
     disable_recompute: bool = False,
-    transpose_state_layout: bool = False,
+    state_v_first: bool = False,
     **kwargs,
 ):
     if disable_recompute is False:
@@ -536,7 +536,7 @@ def _chunk_kda_bwd_a2(
             cu_seqlens=cu_seqlens,
             chunk_indices=chunk_indices,
             use_exp2=True,
-            transpose_state_layout=transpose_state_layout,
+            state_v_first=state_v_first,
         )
     else:
         w, u, qg, kg, v_new, h = (
@@ -573,7 +573,7 @@ def _chunk_kda_bwd_a2(
         cu_seqlens=cu_seqlens,
         chunk_indices=chunk_indices,
         use_exp2=True,
-        transpose_state_layout=transpose_state_layout,
+        state_v_first=state_v_first,
     )
 
     dq, dk, dv, db, dg, dAkk = chunk_kda_bwd_wy_dqkg_fused(
@@ -592,7 +592,7 @@ def _chunk_kda_bwd_a2(
         cu_seqlens=cu_seqlens,
         chunk_size=chunk_size,
         chunk_indices=chunk_indices,
-        transpose_state_layout=transpose_state_layout,
+        state_v_first=state_v_first,
     )
 
     dq, dk, db, dg = chunk_kda_bwd_intra(
@@ -1348,7 +1348,7 @@ def chunk_kda_bwd_wy_dqkg_fused(
         cu_seqlens=cu_seqlens,
         chunk_size=chunk_size,
         chunk_indices=chunk_indices,
-        transpose_state_layout=state_v_first,
+        state_v_first=state_v_first,
     )
 
 
@@ -1428,6 +1428,6 @@ def chunk_kda_bwd(
         A_log=A_log,
         dt_bias=dt_bias,
         disable_recompute=disable_recompute,
-        transpose_state_layout=state_v_first,
+        state_v_first=state_v_first,
         **kwargs,
     )
