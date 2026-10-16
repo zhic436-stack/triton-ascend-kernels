@@ -212,9 +212,14 @@ def chunk_kda_bwd_kernel_wy_dqkg_fused(
     BT_mask_zero_offset = (BT_arange_zero_offset < BT) & (BT_arange_zero_offset >= 0)
     p_beta = beta + BT_arange
     b_beta = tl.load(p_beta, mask=BT_mask, other=0.0)
+    b_beta = tl.where(BT_mask, b_beta, 0.0)
 
-    p_A = A + BT_arange_zero_offset[:, None] + BT * BT_arange
+    # Clamp row indices to valid range to avoid OOB pointer dereference on
+    # partial chunks (NPU Triton does not reliably honor mask/other for OOB).
+    BT_arange_clamped_A = tl.minimum(BT_arange, T - 1)
+    p_A = A + BT_arange_zero_offset[:, None] + BT * BT_arange_clamped_A
     b_A = tl.load(p_A, mask=BT_mask_zero_offset[:, None] & BT_mask[None, :], other=0.0)
+    b_A = tl.where(BT_mask_zero_offset[:, None] & BT_mask[None, :], b_A, 0.0)
 
     b_dA = tl.zeros([BT, BT], dtype=tl.float32)
     b_db = tl.zeros([BT], dtype=tl.float32)
@@ -244,8 +249,12 @@ def chunk_kda_bwd_kernel_wy_dqkg_fused(
         for i_v in range(tl.cdiv(V, BV)):
             BV_arange = i_v * BV + tl.arange(0, BV)
             BV_mask = (BV_arange < V) & (BV_arange >= 0)
-            p_v_new = v_new + BT_arange[:, None] * V + BV_arange
-            p_do = do + BT_arange[:, None] * V + BV_arange
+            # Clamp row indices to valid range [0, T-1] to avoid OOB reads on partial
+            # chunks. NPU Triton does not reliably honor mask/other for OOB pointers,
+            # so we read a valid (zeroed-out-below) row and clear it with tl.where.
+            BT_arange_clamped = tl.minimum(BT_arange, T - 1)
+            p_v_new = v_new + BT_arange_clamped[:, None] * V + BV_arange
+            p_do = do + BT_arange_clamped[:, None] * V + BV_arange
             if TRANSPOSE_STATE:
                 p_h = tl.make_block_ptr(
                     h, (V, K), (K, 1), (i_v * BV, i_k * BK), (BV, BK), (1, 0)
@@ -260,19 +269,22 @@ def chunk_kda_bwd_kernel_wy_dqkg_fused(
                 p_dh = tl.make_block_ptr(
                     dh, (V, K), (1, V), (i_v * BV, i_k * BK), (BV, BK), (0, 1)
                 )
-            p_dv = dv + BT_arange[:, None] * H * V + BV_arange
+            p_dv = dv + BT_arange_clamped[:, None] * H * V + BV_arange
             # [BT, BV]
-            b_v_new = tl.load(p_v_new, mask=BT_mask[:, None] & BV_mask[None, :])
-            b_v_new = tl.where(BT_mask[:, None] & BV_mask[None, :], b_v_new, 0)
-            b_do = tl.load(p_do, mask=BT_mask[:, None] & BV_mask[None, :])
-            b_do = tl.where(BT_mask[:, None] & BV_mask[None, :], b_do, 0)
+            b_v_new = tl.load(
+                p_v_new, mask=BT_mask[:, None] & BV_mask[None, :], other=0.0
+            )
+            b_v_new = tl.where(BT_mask[:, None] & BV_mask[None, :], b_v_new, 0.0)
+            b_do = tl.load(p_do, mask=BT_mask[:, None] & BV_mask[None, :], other=0.0)
+            b_do = tl.where(BT_mask[:, None] & BV_mask[None, :], b_do, 0.0)
             # [BV, BK]
             b_h = tl.load(p_h, boundary_check=(0, 1))
             tl.extra.cann.extension.compile_hint(b_h, "mayDiscretememaccess")
             b_dh = tl.load(p_dh, boundary_check=(0, 1))
             tl.extra.cann.extension.compile_hint(b_dh, "mayDiscretememaccess")
             # [BT, BV]
-            b_dv = tl.load(p_dv, mask=BT_mask[:, None] & BV_mask[None, :])
+            b_dv = tl.load(p_dv, mask=BT_mask[:, None] & BV_mask[None, :], other=0.0)
+            b_dv = tl.where(BT_mask[:, None] & BV_mask[None, :], b_dv, 0.0)
             tl.extra.cann.extension.compile_hint(b_dv, "mayDiscretememaccess")
 
             b_dgk += tl.sum(b_h * b_dh, axis=0)
@@ -281,12 +293,13 @@ def chunk_kda_bwd_kernel_wy_dqkg_fused(
             b_dw += tl.dot(b_dv.to(b_v_new.dtype), b_h.to(b_v_new.dtype)) * scalar
             tl.debug_barrier()  # DO NOT REMOVE THIS LINE!
             if i_k == 0:
-                p_v = v + BT_arange[:, None] * H * V + BV_arange
+                p_v = v + BT_arange_clamped[:, None] * H * V + BV_arange
                 p_dv2_block = tl.make_block_ptr(
                     dv2, (T, V), (H * V, 1), (i_t * BT, i_v * BV), (BT, BV), (1, 0)
                 )
 
                 b_v = tl.load(p_v, mask=BT_mask[:, None] & BV_mask[None, :], other=0.0)
+                b_v = tl.where(BT_mask[:, None] & BV_mask[None, :], b_v, 0.0)
 
                 b_dA += tl.dot(b_dv, tl.trans(b_v)) * scalar
 
