@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Lu Lu
 # Modified by dilililiwhy 2026
 
-name: PR-pipeline_deepep
+name: PR-pipeline_triton-ascend-kernels
 
 concurrency:
   max: 120
@@ -12,13 +12,9 @@ concurrency:
     events: [mr_id]
 
 on:
-  pr_comment:
-    types: [created]
-    keyword: '^compile$'
-
   pull_request_comment:
     types: [created]
-    branches: [ 'main' ]
+    branches: [ 'master' ]
     comments: [ '^compile$' ]
 
 env:
