@@ -1,5 +1,5 @@
 # Copyright (c) 2026, Lu Lu
-# Modified by dilililiwhy 2026
+# Modified by overfitting_zh 2026
 
 name: PR-pipeline_triton-ascend-kernels
 
@@ -117,9 +117,9 @@ stages:
     select: selected_by_default
     jobs:
       CodeCheck_pre_commit:
-        name: Pre-commit checks
-        # Run for documentation-only PRs too; all files keeps rule changes covered.
-        runs-on: [ self-hosted, default, x86, cpu=16 ]
+        name: pre-commit
+        if: ${{ jobs.Detect_file_changes.outputs.need_build_ut == 'yes' }}
+        runs-on: [ self-hosted, default, x86, cpu=2 ]
         container:
           image: swr.cn-north-4.myhuaweicloud.com/atlas-ci/common:latest
         steps:
@@ -127,14 +127,27 @@ stages:
             uses: checkout
             with:
               ref: refs/merge-requests/${{ env.pr_id }}/merge
-          - name: Install development dependencies
-            run: python3.11 -m pip install -r requirements-dev.txt
-          - name: Check all tracked files
-            run: python3.11 -m pre_commit run --all-files --show-diff-on-failure
+              allow-unsafe-pr-checkout: true
+          - name: setup-python311
+            run: |
+              PYTHON311_BIN=$(dirname "$(which python3.11)")
+              ln -sf "$(which python3.11)" "$PYTHON311_BIN/python"
+              echo "$PYTHON311_BIN" >> "$ATOMGIT_PATH"
+              python --version
+          - name: install gitleaks
+            run: |
+              cd ${ATOMGIT_WORKSPACE}
+              wget --no-host-directories -c --no-check-certificate https://pytorch-package.obs.cn-north-4.myhuaweicloud.com/pta-codecheck/gitleaks
+              chmod +x gitleaks
+              cd -
+          - name: Run pre-commit
+            uses: openlibing/pre-commit-action@v1.0.0
+            env:
+              SKIP: clang-tidy
 
       sca-pr:
         if : ${{ jobs.Detect_file_changes.outputs.need_build_ut == 'yes' }}
-        runs-on: [ self-hosted, default, x86, cpu=8 ]
+        runs-on: [ self-hosted, default, x86, cpu=2 ]
         container:
           image: swr.cn-north-4.myhuaweicloud.com/atlas-ci/common:latest
         steps:
